@@ -85,9 +85,41 @@ func (c Client) run(ctx context.Context, args ...string) (stdout, stderr string,
 	return o.String(), e.String(), 0, nil
 }
 
+// Read-only calls are retried on transient failures; mutating calls never are.
+const readAttempts = 3
+
+var retryDelay = 300 * time.Millisecond
+
+func readOnly(args []string) bool {
+	switch {
+	case len(args) >= 1 && args[0] == "ls":
+		return true
+	case len(args) >= 2 && (args[0] == "window" || args[0] == "block") && args[1] == "ls":
+		return true
+	}
+	return false
+}
+
 // call runs a bounded command and decodes JSON into out when out != nil.
 // Raw subprocess output is never forwarded in errors.
 func (c Client) call(out any, args ...string) error {
+	attempts := 1
+	if readOnly(args) {
+		attempts = readAttempts
+	}
+	var err error
+	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			time.Sleep(retryDelay)
+		}
+		if err = c.callOnce(out, args...); err == nil || errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return err
+}
+
+func (c Client) callOnce(out any, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	so, _, code, err := c.run(ctx, args...)
@@ -176,7 +208,24 @@ func (c Client) Wait(block string, d time.Duration) (WaitResult, error) {
 		ctx, cancel = context.WithTimeout(ctx, d+30*time.Second)
 		defer cancel()
 	}
-	so, se, code, err := c.run(ctx, append(args, block)...)
+	attempts := 1
+	if d > 0 {
+		attempts = readAttempts // bounded --for polls are read-only
+	}
+	var so, se string
+	var code int
+	var err error
+	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			time.Sleep(retryDelay)
+		}
+		if so, se, code, err = c.run(ctx, append(args, block)...); err != nil {
+			continue
+		}
+		if code == 0 || code == 3 || (code == 1 && strings.Contains(se, "timed out")) || waitExit(so) {
+			break
+		}
+	}
 	if err != nil {
 		return WaitResult{}, err
 	}
@@ -208,3 +257,10 @@ func (c Client) MoveWindow(src, wid, dst string) error {
 }
 
 func (c Client) KillSession(sid string) error { return c.call(nil, "session", "kill", sid) }
+
+func waitExit(so string) bool {
+	var v struct {
+		ExitCode *int `json:"exit_code"`
+	}
+	return json.Unmarshal([]byte(strings.TrimSpace(so)), &v) == nil && v.ExitCode != nil
+}
