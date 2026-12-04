@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"switchboard/internal/decision"
+	"switchboard/internal/provider"
 	"switchboard/internal/rex"
 )
 
@@ -71,36 +72,57 @@ type rexCtx struct {
 	api     rex.API
 	st      rex.Store
 	logRoot string
+	server  string // empty when unset
 }
 
-func (a *App) rexCtx() rexCtx {
-	server, bin := a.value("SB_REX_SERVER"), a.value("SB_REX_BIN")
-	if server == "" {
-		server = "https://rex.tailefaef.ts.net"
+const rexUnset = "<unset>"
+
+const rexNoServer = "no Rex server configured; set SB_REX_SERVER or [rex] server in the sb config"
+
+// rexCtx resolves settings: env > [rex] config > built-in default (state and
+// log root only; there is deliberately no default server).
+func (a *App) rexCtx(c CLI) (rexCtx, error) {
+	conf, err := a.loadConfig(c)
+	if err != nil {
+		return rexCtx{}, bad("%s", err.Error())
 	}
+	pick := func(env, cfg, def string) string {
+		switch {
+		case a.value(env) != "":
+			return a.value(env)
+		case cfg != "":
+			return provider.ExpandHome(cfg, a.Home)
+		}
+		return def
+	}
+	server := pick("SB_REX_SERVER", conf.Rex.Server, "")
+	bin := a.value("SB_REX_BIN")
 	if bin == "" {
 		bin = "rex"
 	}
-	path, root := a.value("SB_REX_STATE"), a.value("SB_REX_LOG_ROOT")
-	if path == "" {
-		path = filepath.Join(a.Home, ".local", "state", "switchboard", "rex-sessions.json")
-	}
-	if root == "" {
-		root = filepath.Join(a.Home, "rex-logs")
-	}
-	return rexCtx{rex.Client{Bin: bin, Server: server, Env: a.Env}, rex.Store{Path: path, Server: server}, root}
+	path := pick("SB_REX_STATE", conf.Rex.State, filepath.Join(a.Home, ".local", "state", "switchboard", "rex-sessions.json"))
+	root := pick("SB_REX_LOG_ROOT", conf.Rex.LogRoot, filepath.Join(a.Home, "rex-logs"))
+	return rexCtx{rex.Client{Bin: bin, Server: server, Env: a.Env}, rex.Store{Path: path, Server: server}, root, server}, nil
 }
 
 func (a *App) rex(c CLI, sub []string) int {
 	if len(sub) == 0 {
 		return a.fail(2, "rex needs a subcommand; use sb rex --help")
 	}
-	x := a.rexCtx()
-	var err error
+	x, err := a.rexCtx(c)
+	if err != nil {
+		return a.rexFail(err)
+	}
+	if x.server == "" && !c.DryRun && sub[0] != "ls" {
+		return a.fail(2, rexNoServer)
+	}
 	switch sub[0] {
 	case "run":
 		return a.rexRun(c, x)
 	case "reap":
+		if c.DryRun {
+			return a.emit(c, map[string]any{"dry_run": true, "server": a.shownServer(x)}, []string{"would reap tracked jobs on " + a.shownServer(x)})
+		}
 		var acts []reapAction
 		if acts, err = a.reap(x, c.Rex.Reap.FailedTTL, time.Now()); err == nil {
 			lines := []string{}
@@ -120,6 +142,13 @@ func (a *App) rex(c CLI, sub []string) int {
 		return a.rexFail(err)
 	}
 	return a.fail(2, "unknown rex subcommand")
+}
+
+func (a *App) shownServer(x rexCtx) string {
+	if x.server == "" {
+		return rexUnset
+	}
+	return x.server
 }
 
 func clampExit(code int) int {
@@ -176,8 +205,8 @@ func (a *App) rexRun(c CLI, x rexCtx) int {
 		if f, err := x.st.Load(); err == nil && f.Repos[r.Repo] != nil {
 			sid = f.Repos[r.Repo].SessionID
 		}
-		return a.emit(c, map[string]any{"dry_run": true, "repo": r.Repo, "job": r.Job, "session_id": sid, "cwd": cwd, "log": logPath, "window_argv": winArgv},
-			[]string{"would run window " + r.Repo + "/" + r.Job + "\tcwd=" + cwd + "\tlog=" + logPath, "bash -lc " + rex.Quote(script)})
+		return a.emit(c, map[string]any{"dry_run": true, "server": a.shownServer(x), "repo": r.Repo, "job": r.Job, "session_id": sid, "cwd": cwd, "log": logPath, "window_argv": winArgv},
+			[]string{"would run window on " + a.shownServer(x) + " " + r.Repo + "/" + r.Job + "\tcwd=" + cwd + "\tlog=" + logPath, "bash -lc " + rex.Quote(script)})
 	}
 	_, _ = a.reap(x, r.KeepFailed, start) // best effort
 	var sid, wid, bid string
@@ -416,12 +445,19 @@ func (a *App) rexLs(c CLI, x rexCtx) int {
 	}
 	rows := []row{}
 	now := time.Now()
+	if x.server == "" {
+		fmt.Fprintln(a.Err, "sb: "+rexNoServer+"; showing recorded state only")
+	}
 	for _, slug := range sortedRepos(f) {
 		if c.Rex.Ls.Repo != "" && c.Rex.Ls.Repo != slug {
 			continue
 		}
 		repo := f.Repos[slug]
-		live, werr := x.api.Windows(repo.SessionID)
+		var live []rex.Window
+		werr := errors.New("no server")
+		if x.server != "" {
+			live, werr = x.api.Windows(repo.SessionID)
+		}
 		have := map[string]bool{}
 		for _, w := range live {
 			have[w.ID] = true
@@ -449,7 +485,7 @@ func (a *App) rexLs(c CLI, x rexCtx) int {
 		}
 		lines = append(lines, strings.Join([]string{r.Repo, r.SessionID, dash(r.Job), dash(r.WindowID), dash(r.State), code, r.Age, dash(r.Log)}, "\t"))
 	}
-	return a.emit(c, map[string]any{"server": x.st.Server, "rows": rows}, lines)
+	return a.emit(c, map[string]any{"server": x.server, "rows": rows}, lines)
 }
 
 func (a *App) rexClose(c CLI, x rexCtx) int {
@@ -458,7 +494,7 @@ func (a *App) rexClose(c CLI, x rexCtx) int {
 		return a.fail(2, "invalid --repo or --job")
 	}
 	if c.DryRun {
-		return a.emit(c, map[string]any{"dry_run": true, "repo": r.Repo, "job": r.Job}, []string{"would close " + r.Repo + "/" + r.Job})
+		return a.emit(c, map[string]any{"dry_run": true, "server": a.shownServer(x), "repo": r.Repo, "job": r.Job}, []string{"would close " + r.Repo + "/" + r.Job})
 	}
 	var wid string
 	err := x.st.Update(func(f *rex.File) error {
@@ -489,7 +525,7 @@ func (a *App) rexFold(c CLI, x rexCtx) int {
 		return a.fail(2, "invalid --repo, --as or --from")
 	}
 	if c.DryRun {
-		return a.emit(c, map[string]any{"dry_run": true, "repo": r.Repo, "from": r.From, "as": r.As}, []string{"would fold " + r.From + " into " + r.Repo + " as " + r.As})
+		return a.emit(c, map[string]any{"dry_run": true, "server": a.shownServer(x), "repo": r.Repo, "from": r.From, "as": r.As}, []string{"would fold " + r.From + " into " + r.Repo + " as " + r.As})
 	}
 	type moved struct {
 		Name     string `json:"job"`

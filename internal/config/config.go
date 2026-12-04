@@ -66,7 +66,27 @@ type Log struct {
 	RedactTask bool  `toml:"redact_task"`
 }
 
+// Rex configures `sb rex`. Every field is optional; env vars override it.
+type Rex struct {
+	Server  string `toml:"server"`
+	State   string `toml:"state"`
+	LogRoot string `toml:"log_root"`
+}
+
+func (r Rex) Validate() error {
+	if r.Server != "" && (strings.TrimSpace(r.Server) != r.Server || strings.ContainsAny(r.Server, " \t\r\n")) {
+		return errors.New("invalid rex server")
+	}
+	for name, p := range map[string]string{"state": r.State, "log_root": r.LogRoot} {
+		if p != "" && (strings.ContainsAny(p, "\r\n") || !(filepath.IsAbs(p) || strings.HasPrefix(p, "~/"))) {
+			return errors.New("rex " + name + " must be absolute or start with ~/")
+		}
+	}
+	return nil
+}
+
 type Config struct {
+	Rex                   Rex                 `toml:"rex"`
 	Log                   Log                 `toml:"log"`
 	Pin                   string              `toml:"pin"`
 	AllowMeteredFallback  bool                `toml:"allow_metered_fallback"`
@@ -247,6 +267,9 @@ func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config
 		if override.Model != "" {
 			c.Classifier.Model = override.Model
 		}
+	}
+	if e = c.Rex.Validate(); e != nil {
+		return c, e
 	}
 	if c.Log.MaxBytes <= 0 {
 		return c, errors.New("log max_bytes must be positive")

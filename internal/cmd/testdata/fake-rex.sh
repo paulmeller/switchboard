@@ -8,6 +8,8 @@ mkdir -p "$D/exit"; touch "$D/sessions" "$D/windows" "$D/calls"
 printf '%q ' "$@" >> "$D/calls"; echo >> "$D/calls"
 [ "$1" = "--autostart=false" ] && [ "$2" = "-S" ] || { echo "missing server flags" >&2; exit 64; }
 shift 3
+# Fault injection: $D/fail_once holds "<arg1> <arg2>"; that call fails once with exit 4.
+if [ -e "$D/fail_once" ] && [ "$1 ${2:-}" = "$(cat "$D/fail_once")" ]; then rm -f "$D/fail_once"; echo "transient" >&2; exit 4; fi
 next() { n=$(cat "$D/seq" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$D/seq"; echo "$1:$n"; }
 jstr() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 case "$1 ${2:-}" in

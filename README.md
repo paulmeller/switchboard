@@ -153,12 +153,27 @@ One `CMD` argument is a shell snippet; several are shell-quoted. `sb rex run`
 exits with the command's exit code (clamped to 125) and logs a `rex_job` decision
 record containing only an argv hash (never the command text); use `--no-log` to skip.
 
-| Variable | Default |
-| --- | --- |
-| `SB_REX_STATE` | `$HOME/.local/state/switchboard/rex-sessions.json` |
-| `SB_REX_LOG_ROOT` | `$HOME/rex-logs` |
-| `SB_REX_SERVER` | `https://rex.tailefaef.ts.net` |
-| `SB_REX_BIN` | `rex` on PATH |
+Settings resolve as env var > `[rex]` in the sb config > built-in default:
+
+| Setting | Env var | `[rex]` key | Default |
+| --- | --- | --- | --- |
+| Rex server (URL or host) | `SB_REX_SERVER` | `server` | none (required) |
+| State file | `SB_REX_STATE` | `state` | `$HOME/.local/state/switchboard/rex-sessions.json` |
+| Job log root | `SB_REX_LOG_ROOT` | `log_root` | `$HOME/rex-logs` |
+| Rex binary | `SB_REX_BIN` | env only | `rex` on PATH |
+
+```toml
+[rex]
+server = "https://rex.example.test"   # placeholder; use your own server
+state = "~/.local/state/switchboard/rex-sessions.json"  # absolute or ~/
+log_root = "~/rex-logs"
+```
+
+There is no built-in server. With none set, `run`, `reap`, `close` and `fold`
+exit 2 before any side effect; `--dry-run` shows the plan with server `<unset>`,
+and `ls` prints recorded state only (note on stderr). Read-only Rex calls
+(`ls`, `window ls`, `block ls`, bounded `wait --for`) retry up to 3 times, 300ms
+apart; mutating calls are never retried.
 
 
 ## Routing, Quota Balancing & Cooldowns

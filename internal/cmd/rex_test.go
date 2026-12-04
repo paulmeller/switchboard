@@ -16,6 +16,8 @@ type rexEnv struct {
 	t                *testing.T
 	home, fake, root string
 	state            string
+	noServer         bool
+	extra            []string
 }
 
 func newRexEnv(t *testing.T) *rexEnv {
@@ -31,7 +33,11 @@ func (e *rexEnv) run(args ...string) (int, string, string) {
 	e.t.Helper()
 	bin, _ := filepath.Abs("testdata/fake-rex.sh")
 	var out, errb bytes.Buffer
-	a := App{Out: &out, Err: &errb, Home: e.home, Env: []string{"PATH=" + os.Getenv("PATH"), "SB_REX_BIN=" + bin, "FAKE_REX_DIR=" + e.fake, "SB_REX_STATE=" + e.state, "SB_REX_LOG_ROOT=" + e.root, "XDG_DATA_HOME=" + filepath.Join(e.home, "data")}}
+	env := []string{"PATH=" + os.Getenv("PATH"), "SB_REX_BIN=" + bin, "FAKE_REX_DIR=" + e.fake, "SB_REX_STATE=" + e.state, "SB_REX_LOG_ROOT=" + e.root, "XDG_DATA_HOME=" + filepath.Join(e.home, "data"), "XDG_CONFIG_HOME=" + filepath.Join(e.home, "cfg")}
+	if !e.noServer {
+		env = append(env, "SB_REX_SERVER=https://rex.example.test")
+	}
+	a := App{Out: &out, Err: &errb, Home: e.home, Env: append(env, e.extra...)}
 	code := a.Run(args)
 	return code, out.String(), errb.String()
 }
@@ -51,7 +57,7 @@ func (e *rexEnv) write(name, s string) {
 func (e *rexEnv) count(prefix string) int {
 	n := 0
 	for _, l := range strings.Split(e.read("calls"), "\n") {
-		if strings.HasPrefix(l, "--autostart=false -S https://rex.tailefaef.ts.net "+prefix) {
+		if strings.HasPrefix(l, "--autostart=false -S https://rex.example.test "+prefix) {
 			n++
 		}
 	}
@@ -89,7 +95,7 @@ func TestRexRunLifecycle(t *testing.T) {
 	}
 	f := e.st()
 	r := f.Repos["myrepo"]
-	if r.SessionID == "" || r.HomeWindowID == "" || f.Server != "https://rex.tailefaef.ts.net" || f.Version != 1 {
+	if r.SessionID == "" || r.HomeWindowID == "" || f.Server != "https://rex.example.test" || f.Version != 1 {
 		t.Fatalf("state %+v", f)
 	}
 	if j := r.Jobs["a"]; j.State != "ok" || j.ExitCode == nil || *j.ExitCode != 0 || j.WindowID == "" || j.BlockID == "" || j.FinishedAt == "" {
@@ -110,7 +116,7 @@ func TestRexRunLifecycle(t *testing.T) {
 	}
 	// Flags are always passed.
 	for _, l := range strings.Split(strings.TrimSpace(e.read("calls")), "\n") {
-		if !strings.HasPrefix(l, "--autostart=false -S https://rex.tailefaef.ts.net ") || strings.Contains(l, "session-naming") {
+		if !strings.HasPrefix(l, "--autostart=false -S https://rex.example.test ") || strings.Contains(l, "session-naming") {
 			t.Fatalf("bad invocation %q", l)
 		}
 	}
@@ -376,5 +382,111 @@ func TestRexSchemaAndDecisionLog(t *testing.T) {
 	}
 	if b2, _ := os.ReadFile(path); !bytes.Equal(b, b2) {
 		t.Fatal("--no-log wrote a record")
+	}
+}
+
+func TestRexNoServerFailsBeforeSideEffects(t *testing.T) {
+	e := newRexEnv(t)
+	e.noServer = true
+	cwd := t.TempDir()
+	for _, args := range [][]string{
+		{"rex", "run", "--repo", "r", "--job", "j", "--cwd", cwd, "--", "true"},
+		{"rex", "reap"},
+		{"rex", "close", "--repo", "r", "--job", "j"},
+		{"rex", "fold", "--repo", "r", "--from", "old", "--as", "x"},
+	} {
+		code, _, errs := e.run(append([]string{"--no-log"}, args...)...)
+		if code != 2 || !strings.Contains(errs, "SB_REX_SERVER") || !strings.Contains(errs, "[rex] server") {
+			t.Fatalf("%v => %d %q", args, code, errs)
+		}
+	}
+	if e.read("calls") != "" {
+		t.Fatal("rex was called")
+	}
+	for _, p := range []string{e.state, e.root} {
+		if _, err := os.Stat(p); err == nil {
+			t.Fatalf("created %s", p)
+		}
+	}
+	// ls: state-only output with a stderr note, still no rex calls.
+	code, _, errs := e.run("rex", "ls")
+	if code != 0 || !strings.Contains(errs, "SB_REX_SERVER") || e.read("calls") != "" {
+		t.Fatalf("ls %d %q", code, errs)
+	}
+}
+
+func TestRexDryRunNoServer(t *testing.T) {
+	e := newRexEnv(t)
+	e.noServer = true
+	cwd := t.TempDir()
+	for _, args := range [][]string{
+		{"rex", "run", "--repo", "r", "--job", "j", "--cwd", cwd, "--", "true"},
+		{"rex", "reap"},
+		{"rex", "close", "--repo", "r", "--job", "j"},
+		{"rex", "fold", "--repo", "r", "--from", "old", "--as", "x"},
+	} {
+		code, out, errs := e.run(append([]string{"--dry-run", "--json"}, args...)...)
+		var doc struct {
+			Server string `json:"server"`
+			DryRun bool   `json:"dry_run"`
+		}
+		if code != 0 || json.Unmarshal([]byte(out), &doc) != nil || doc.Server != "<unset>" || !doc.DryRun {
+			t.Fatalf("%v => %d %q %q", args, code, out, errs)
+		}
+	}
+	if e.read("calls") != "" {
+		t.Fatal("rex was called")
+	}
+}
+
+func TestRexConfigPrecedence(t *testing.T) {
+	e := newRexEnv(t)
+	e.noServer = true
+	cfg := filepath.Join(e.home, "cfg", "switchboard", "config.toml")
+	os.MkdirAll(filepath.Dir(cfg), 0o755)
+	cfgState := filepath.Join(e.home, "cfgstate.json")
+	body := "[rex]\nserver = \"https://cfg.example.test\"\nstate = \"" + cfgState + "\"\nlog_root = \"~/cfglogs\"\n"
+	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := func(extra ...string) (rexCtx, error) {
+		app := App{Home: e.home, Env: append([]string{"XDG_CONFIG_HOME=" + filepath.Join(e.home, "cfg")}, extra...)}
+		return app.rexCtx(CLI{})
+	}
+	x, err := a()
+	if err != nil || x.server != "https://cfg.example.test" || x.st.Path != cfgState || x.logRoot != filepath.Join(e.home, "cfglogs") {
+		t.Fatalf("config %+v %v", x, err)
+	}
+	x, _ = a("SB_REX_SERVER=https://env.example.test", "SB_REX_STATE=/env/s.json", "SB_REX_LOG_ROOT=/env/logs")
+	if x.server != "https://env.example.test" || x.st.Path != "/env/s.json" || x.logRoot != "/env/logs" {
+		t.Fatalf("env %+v", x)
+	}
+	os.Remove(cfg)
+	x, _ = a()
+	if x.server != "" || x.st.Path != filepath.Join(e.home, ".local", "state", "switchboard", "rex-sessions.json") || x.logRoot != filepath.Join(e.home, "rex-logs") {
+		t.Fatalf("default %+v", x)
+	}
+}
+
+func TestRexRetriesReadOnlyOnly(t *testing.T) {
+	e := newRexEnv(t)
+	cwd := t.TempDir()
+	if code, _, errs := e.run("--no-log", "rex", "run", "--repo", "r", "--job", "j", "--cwd", cwd, "--detach", "--", "true"); code != 0 {
+		t.Fatal(errs)
+	}
+	e.write("fail_once", "ls --json")
+	before := e.count("ls --json")
+	if code, _, errs := e.run("--no-log", "rex", "fold", "--repo", "r", "--from", "nope", "--as", "x"); code != 2 || strings.Contains(errs, "exit 4") {
+		t.Fatalf("fold should retry past transient failure: %d %q", code, errs)
+	}
+	if n := e.count("ls --json") - before; n != 3 { // failed once, then EnsureSession + Sessions
+		t.Fatalf("ls attempts %d", n)
+	}
+	// Mutating call: one attempt only.
+	e.write("fail_once", "window new")
+	n := e.count("window new")
+	code, _, errs := e.run("--no-log", "rex", "run", "--repo", "r", "--job", "k", "--cwd", cwd, "--", "true")
+	if code != 1 || e.count("window new")-n != 1 {
+		t.Fatalf("mutating retry? %d %q", code, errs)
 	}
 }

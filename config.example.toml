@@ -115,3 +115,10 @@ redact_task = false # true: task=null, SHA-256 of raw task bytes retained
 # label = "Codex (client)"
 # plan = "Pro"
 # home = "~/.codex-client"
+
+# Optional `sb rex` settings; env vars (SB_REX_SERVER, SB_REX_STATE,
+# SB_REX_LOG_ROOT) override these. There is no default server.
+# [rex]
+# server = "https://rex.example.test"
+# state = "~/.local/state/switchboard/rex-sessions.json"
+# log_root = "~/rex-logs"
