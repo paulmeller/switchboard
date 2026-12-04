@@ -49,6 +49,19 @@ type Decision struct {
 	ExitCode             *int      `json:"exit_code"`
 	DurationMS           *int64    `json:"duration_ms"`
 }
+
+// RexJob records one `sb rex run`. It never stores command text or arguments,
+// only a hash of the argv.
+type RexJob struct {
+	Record
+	Repo       string `json:"repo"`
+	Job        string `json:"job"`
+	SessionID  string `json:"session_id"`
+	WindowID   string `json:"window_id"`
+	ExitCode   *int   `json:"exit_code"`
+	DurationMS *int64 `json:"duration_ms"`
+	ArgvSHA256 string `json:"argv_sha256"`
+}
 type Feedback struct {
 	Record
 	OK bool `json:"ok"`
@@ -140,7 +153,7 @@ func Read(path string) ([]Decision, error) {
 			if err == io.EOF {
 				break
 			}
-			if err != nil || r.SchemaVersion != 1 || (r.Type != "decision" && r.Type != "feedback") || r.ID == "" {
+			if err != nil || r.SchemaVersion != 1 || (r.Type != "decision" && r.Type != "feedback" && r.Type != "rex_job") || r.ID == "" {
 				f.Close()
 				return nil, errors.New("invalid decision log")
 			}
