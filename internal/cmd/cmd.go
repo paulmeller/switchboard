@@ -72,6 +72,7 @@ type CLI struct {
 	Login struct {
 		Account string `arg:"" help:"Configured tool/profile (e.g. claude/client, codex/client, agy/second)."`
 	} `cmd:"" help:"Sign in to a configured account using the genuine CLI."`
+	Rex        RexCmd `cmd:"" help:"One Rex session per repo; each job is a named window. Example: sb rex run --repo borderproof --job lint -- make lint"`
 	Statusline struct {
 		Profile string `arg:"" optional:"" help:"Optional Claude profile name (defaults to SB_ACTIVE_ACCOUNT, matching CLAUDE_CONFIG_DIR, or plain)."`
 	} `cmd:"" help:"Read Claude Code statusLine JSON from stdin and record normalized rate-limit snapshots."`
@@ -107,7 +108,7 @@ func (a *App) value(k string) string {
 }
 func (a *App) fail(code int, msg string) int { fmt.Fprintln(a.Err, "sb: "+msg); return code }
 func normalize(args []string) []string {
-	known := map[string]bool{"feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "status": true, "doctor": true, "usage": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true}
+	known := map[string]bool{"feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "status": true, "doctor": true, "usage": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" {
@@ -363,6 +364,9 @@ parsedVersion:
 	}
 	if name == "login" {
 		return a.loginAccount(c)
+	}
+	if name == "rex" {
+		return a.rex(c, base[1:])
 	}
 	if name == "statusline" {
 		return a.recordStatusline(c)

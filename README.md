@@ -133,6 +133,34 @@ quota_pool = "shared-pool-id"
   automatic selection only ever considers the first configured member, so `sb`
   never hops to another pooled account for extra capacity.
 
+## `sb rex`: one Rex session per repo
+
+Each repo gets exactly one Rex session named by its lowercase slug; every job is
+a named window inside it, teeing to `<log root>/<repo>/<job>.log`. A window whose
+command exits 0 is closed; a failed one stays open until reviewed or reaped
+(default 24h). Sessions are never destroyed. Rex labels are not unique, so
+session/window/block IDs from `--json` are stored in a state file.
+
+```sh
+sb rex run --repo SLUG --job NAME [--cwd DIR] [--stdin FILE] [--detach] [--keep-failed 24h] -- CMD...
+sb rex reap [--failed-ttl 24h]      # settle running jobs, close ok/expired windows
+sb rex ls [--repo SLUG] [--json|--plain]
+sb rex close --repo SLUG --job NAME [--force]
+sb rex fold --repo SLUG --from OLD_SESSION --as NAME [--allow-running] [--kill-source]
+```
+
+One `CMD` argument is a shell snippet; several are shell-quoted. `sb rex run`
+exits with the command's exit code (clamped to 125) and logs a `rex_job` decision
+record containing only an argv hash (never the command text); use `--no-log` to skip.
+
+| Variable | Default |
+| --- | --- |
+| `SB_REX_STATE` | `$HOME/.local/state/switchboard/rex-sessions.json` |
+| `SB_REX_LOG_ROOT` | `$HOME/rex-logs` |
+| `SB_REX_SERVER` | `https://rex.tailefaef.ts.net` |
+| `SB_REX_BIN` | `rex` on PATH |
+
+
 ## Routing, Quota Balancing & Cooldowns
 
 1. **Pins win immediately:** `--account tool/profile` > `SB_ACCOUNT` > TOML
