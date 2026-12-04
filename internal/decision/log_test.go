@@ -73,3 +73,20 @@ func TestReadInvalid(t *testing.T) {
 		t.Fatal("accepted malformed log")
 	}
 }
+
+func TestReadAcceptsRexJobAndTuneIgnoresIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.jsonl")
+	rec, _ := New("rex_job")
+	rec.Family = "rex"
+	code, ms := 0, int64(5)
+	if err := Append(path, 1<<20, RexJob{Record: rec, Repo: "r", Job: "j", ExitCode: &code, DurationMS: &ms, ArgvSHA256: "ab"}); err != nil {
+		t.Fatal(err)
+	}
+	records, err := Read(path)
+	if err != nil || len(records) != 1 || records[0].Type != "rex_job" {
+		t.Fatal(records, err)
+	}
+	if r := Tune(records); r.Decisions != 0 || r.Labelled != 0 {
+		t.Fatalf("tune counted rex_job: %+v", r)
+	}
+}

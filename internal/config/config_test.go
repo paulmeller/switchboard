@@ -353,3 +353,28 @@ home = "~/codex-client"
 		t.Fatal("custom codex home mismatch")
 	}
 }
+
+func TestRexConfig(t *testing.T) {
+	load := func(body string) (Config, error) {
+		p := filepath.Join(t.TempDir(), "c.toml")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p, "", "")
+	}
+	c, err := load("[rex]\nserver = \"https://rex.example.test\"\nstate = \"~/s.json\"\nlog_root = \"/tmp/logs\"\n")
+	if err != nil || c.Rex.Server != "https://rex.example.test" || c.Rex.State != "~/s.json" || c.Rex.LogRoot != "/tmp/logs" {
+		t.Fatalf("%+v %v", c.Rex, err)
+	}
+	for _, bad := range []string{
+		"[rex]\nserver = 5\n",
+		"[rex]\nstate = \"rel/s.json\"\n",
+		"[rex]\nlog_root = \"logs\"\n",
+		"[rex]\nserver = \"a b\"\n",
+		"[rex]\nunknown = \"x\"\n",
+	} {
+		if _, err := load(bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}

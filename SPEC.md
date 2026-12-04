@@ -203,3 +203,23 @@ no automatic configuration changes. Implicit pins may inflate measured accuracy.
 Stable tab-separated human/plain output and one JSON document; schema --json
 includes these commands and contracts. Labels whose decisions rotated out do not
 contribute. Tests use temporary homes/data directories and fakes only.
+
+## sb rex (Rex launch helper)
+
+`sb rex run|reap|ls|close|fold` keeps one Rex session per repo slug and one named
+window per job (see README for syntax and settings). Settings: env
+(`SB_REX_SERVER`/`SB_REX_STATE`/`SB_REX_LOG_ROOT`) > optional `[rex]` config table
+(`server`, `state`, `log_root`; paths absolute or `~/`, unknown keys rejected) >
+default (state, log root only). `SB_REX_BIN` is env-only. There is no default
+server: without one, run/reap/close/fold exit 2 before any side effect (naming
+`SB_REX_SERVER` and `[rex] server`), `--dry-run` reports server `<unset>`, and
+`ls` prints state only with a stderr note. Read-only calls (ls, window ls,
+block ls, wait --for) retry 3x at 300ms; mutating calls never retry. Rex is
+invoked as `rex --autostart=false -S <server> ...`; IDs (not labels) are stored in a
+version-1 JSON state file written atomically under a flock. `run` tees output to
+`<log root>/<repo>/<job>.log` inside `bash -lc` with pipefail, so the window exit
+status is the command's. Exit codes: 0 ok, 1 failure/ambiguous session labels,
+2 invalid input or job already running. Each `run` appends a decision-log record
+`type=rex_job`, `family=rex` with repo, job, session_id, window_id, exit_code,
+duration_ms and argv_sha256 only (never command text); readers, tune and feedback
+ignore it. Tests use a fake rex binary only.
