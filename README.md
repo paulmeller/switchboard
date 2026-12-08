@@ -90,9 +90,9 @@ its own native mechanism — `sb` never reads or writes credential files:
 | `grok` | `grok/<name>` | `home` -> isolated `HOME` + `XDG_*` dirs (or process `HOME` if omitted) |
 
 **Finding `grok`:** `sb` uses the `grok` on `PATH`; if there is none, it looks
-for an executable `.grok/bin/grok` (or `grok.exe`) under `$GROK_HOME`, then the
-account's `home`, then your home (normally `~/.grok/bin/grok`). Status, doctor,
-launches and usage all follow this order. Other tools must be on `PATH`.
+for an executable `grok` (or `grok.exe`) in `$GROK_HOME/bin`, then in
+`.grok/bin` under the account's `home`, then under your home (normally
+`~/.grok/bin/grok`). Status, doctor, launches and usage all follow this order. Other tools must be on `PATH`.
 
 **Grok usage:** the `grok` usage row runs `grok usage --json`. On Grok's shell
 route the installed CLI can't report plan usage headlessly (that needs Grok's

@@ -45,7 +45,10 @@ func TestLookTool(t *testing.T) {
 	check("grok", []string{"HOME=" + account}, installed)
 	own := fakeBin(t, filepath.Join(account, ".grok", "bin", "grok.exe"), 0o700)
 	check("grok", []string{"HOME=" + account}, own)
-	preferred := fakeBin(t, filepath.Join(grokHome, ".grok", "bin", "grok"), 0o700)
+	// GROK_HOME is the grok folder itself, so no extra .grok level.
+	fakeBin(t, filepath.Join(grokHome, ".grok", "bin", "grok"), 0o700)
+	check("grok", []string{"HOME=" + account, "GROK_HOME=" + grokHome}, own)
+	preferred := fakeBin(t, filepath.Join(grokHome, "bin", "grok"), 0o700)
 	check("grok", []string{"HOME=" + account, "GROK_HOME=" + grokHome}, preferred)
 
 	// Relative directories never resolve.
