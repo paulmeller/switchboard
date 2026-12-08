@@ -321,10 +321,22 @@ parsedVersion:
 			}
 			add("classifier key present", present, fix)
 		}
-		for _, tool := range []string{"claude", "codex", "agy", "grok"} {
+		for _, tool := range []string{"claude", "codex", "agy"} {
 			_, e := exec.LookPath(tool)
 			add(tool+" binary", e == nil, "Install genuine CLI and add it to PATH")
 		}
+		// Every configured Grok account must resolve a binary, as at launch.
+		found := true
+		for _, spec := range conf.Registry {
+			if spec.Tool == "grok" {
+				env, e := provider.Env(spec, a.Home, a.Env)
+				if e == nil {
+					_, e = provider.LookTool(spec.Tool, a.Home, env)
+				}
+				found = found && e == nil
+			}
+		}
+		add("grok binary", found, "Install genuine CLI and add it to PATH or ~/.grok/bin")
 		for _, spec := range conf.Registry {
 			switch spec.Tool {
 			case "claude":

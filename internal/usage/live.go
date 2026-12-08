@@ -29,9 +29,12 @@ const (
 type Runner interface {
 	Read(context.Context, Operation, []string) ([]byte, error)
 }
-type Commands struct{}
 
-func (Commands) Read(ctx context.Context, op Operation, env []string) ([]byte, error) {
+// Commands runs the genuine CLIs. Home is the user's home, used to find a grok
+// that is not on PATH.
+type Commands struct{ Home string }
+
+func (c Commands) Read(ctx context.Context, op Operation, env []string) ([]byte, error) {
 	var name string
 	var args []string
 	switch op {
@@ -49,6 +52,13 @@ func (Commands) Read(ctx context.Context, op Operation, env []string) ([]byte, e
 		name, args = "claude", []string{"-p", "/usage", "--output-format", "json"}
 	default:
 		return nil, errors.New("unsupported operation")
+	}
+	if op == GrokUsage {
+		path, err := provider.LookTool(name, c.Home, env)
+		if err != nil {
+			return nil, err
+		}
+		name = path
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = env
@@ -380,7 +390,8 @@ func mappedEnv(env []string, key, value string, extraStrip ...string) []string {
 }
 
 var (
-	errGrokUnavailable = errors.New("Grok read-only usage unavailable; check the genuine CLI service")
+	errGrokUnavailable = errors.New("this Grok CLI can't report plan usage headlessly (`grok usage` needs Grok's background service, the daemon route)")
+	errGrokMissing     = errors.New(provider.MissingTool("grok"))
 	errGrokSchema      = errors.New("Grok usage schema unverified; quota unavailable")
 )
 
@@ -405,6 +416,9 @@ func (s Grok) Read(ctx context.Context, _, profile string) (Data, error) {
 	if err != nil {
 		if ctx.Err() != nil {
 			return Data{}, ctx.Err()
+		}
+		if errors.Is(err, exec.ErrNotFound) {
+			return Data{}, errGrokMissing
 		}
 		return Data{}, errGrokUnavailable
 	}
@@ -453,7 +467,7 @@ type Options struct {
 }
 
 func Live(home string, env []string, reg provider.Registry, opts Options) Sources {
-	runner := Commands{}
+	runner := Commands{Home: home}
 	snapDir := SnapshotDir(home, lookupEnvValue(env, "XDG_STATE_HOME"))
 	return Sources{"codex": Codex{runner, home, env, reg}, "claude": Claude{Registry: reg, Runner: runner, Home: home, Env: env, SnapshotDir: snapDir, CacheDir: filepath.Dir(snapDir), CacheTTL: opts.ClaudeCacheTTL, ReadOnly: opts.ReadOnly}, "grok": Grok{Runner: runner, Env: env, Home: home, Registry: reg}, "agy": Agy{runner, home, env, reg}}
 }

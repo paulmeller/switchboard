@@ -275,6 +275,9 @@ func CollectRows(ctx context.Context, source Source, timeout time.Duration, now 
 			if errors.Is(got.e, errGrokUnavailable) {
 				msg = errGrokUnavailable.Error()
 			}
+			if errors.Is(got.e, errGrokMissing) {
+				msg = errGrokMissing.Error()
+			}
 			if errors.Is(got.e, errGrokSchema) {
 				msg = errGrokSchema.Error()
 			}

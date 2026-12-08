@@ -89,6 +89,17 @@ its own native mechanism — `sb` never reads or writes credential files:
 | `agy` | `agy/<name>` | `home` -> isolated `HOME` + `XDG_*` dirs (or process `HOME` if omitted) |
 | `grok` | `grok/<name>` | `home` -> isolated `HOME` + `XDG_*` dirs (or process `HOME` if omitted) |
 
+**Finding `grok`:** `sb` uses the `grok` on `PATH`; if there is none, it looks
+for an executable `.grok/bin/grok` (or `grok.exe`) under `$GROK_HOME`, then the
+account's `home`, then your home (normally `~/.grok/bin/grok`). Status, doctor,
+launches and usage all follow this order. Other tools must be on `PATH`.
+
+**Grok usage:** the `grok` usage row runs `grok usage --json`. On Grok's shell
+route the installed CLI can't report plan usage headlessly (that needs Grok's
+background service, the daemon route), so the row says so and its quota fields
+are null. Unknown usage is never treated as exhausted. `sb` does not start the
+service or read Grok's usage any other way.
+
 ```toml
 [[tool_accounts]]
 id = "claude/client"
