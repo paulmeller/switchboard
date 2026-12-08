@@ -257,3 +257,22 @@ func TestSharedQuotaPools(t *testing.T) {
 		})
 	}
 }
+
+// An account with no five-hour window (Ultra) is ranked on weekly usage alone.
+func TestNoFiveHourWindowIsNotPenalised(t *testing.T) {
+	yes := true
+	weekly, otherWeekly, otherFive := 40.0, 10.0, 70.0
+	reg := provider.NewRegistry(nil)
+	statuses := []provider.Status{
+		{Account: provider.Account{Tool: "claude", Profile: "work"}, LoginOK: &yes},
+		{Account: provider.Account{Tool: "claude", Profile: "personal"}, LoginOK: &yes},
+	}
+	rows := []usage.Row{
+		{Tool: "claude", Profile: "work", WeeklyUsedPct: &otherWeekly, FiveHourUsedPct: &otherFive},
+		{Tool: "claude", Profile: "personal", WeeklyUsedPct: &weekly, Extra: map[string]any{"five_hour_window": "none"}},
+	}
+	pick, reason, _ := Pick(reg, []string{"claude"}, statuses, state.State{}, rows, 95, 10, 6, time.Now())
+	if pick.Profile != "personal" || reason != "most headroom: 60% left" {
+		t.Fatal(pick, reason)
+	}
+}

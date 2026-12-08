@@ -21,6 +21,8 @@ harvest_min_headroom_pct = 10
 # Fully used accounts prefer soonest known binding reset; ties prefer work.
 harvest_window_hours = 6
 usage_cache_ttl = "60s"
+# Per-account cache of live `claude -p /usage` results; "0s" disables it.
+claude_usage_cache_ttl = "3m"
 # Both floors are finite 0..1; TOML-only settings in v0.1.
 account_floor = 0.5
 difficulty_floor = 0.5

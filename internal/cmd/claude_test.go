@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -101,5 +102,30 @@ func TestSelectedLaunchFailures(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+type claudeUsageRunner struct{}
+
+func (claudeUsageRunner) Read(context.Context, usage.Operation, []string) ([]byte, error) {
+	return []byte(`{"is_error":false,"num_turns":0,"result":"Current week (all models): 57% used"}`), nil
+}
+
+func TestUsageTextShowsNoFiveHourLimit(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".local", "share", "claude-usage", "work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	a := App{Home: home, Out: &out, Err: &diag, UsageSource: usage.Sources{"claude": usage.Claude{Runner: claudeUsageRunner{}, Home: home}}}
+	if code := a.Run([]string{"usage"}); code != 0 {
+		t.Fatal(code, diag.String())
+	}
+	if !strings.Contains(out.String(), "claude\twork\tweekly=57%\tfive_hour=none (Ultra)\tavailable\n") {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	if code := a.Run([]string{"--json", "usage"}); code != 0 || !strings.Contains(out.String(), `"five_hour_used_pct":null`) {
+		t.Fatal("JSON keys stay nullable", out.String())
 	}
 }

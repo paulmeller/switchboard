@@ -124,10 +124,34 @@ quota_pool = "shared-pool-id"
   isolated directory and launch the genuine CLI's own login flow (`claude auth
   login`, `codex login`, or `agy`). For `claude`, the profile must use
   `config_dir`.
-- **Claude usage via `statusLine`:** Claude Code exposes live 5h/7d rate limits
-  to `statusLine` hooks. Add `"statusLine": {"type": "command", "command": "sb statusline"}`
-  to `~/.claude/settings.json` so `sb usage` and quota-striping automatically
-  read your latest Claude headroom.
+- **Claude usage (live):** for `claude/work`, `claude/personal` and any
+  `claude/*` entry with `config_dir`, `sb usage` and routing run
+  `claude -p /usage --output-format json` with that account's
+  `CLAUDE_CONFIG_DIR`. `/usage` is a built-in slash command that Claude Code
+  handles locally (no model turn); `sb` sends no other text, never passes
+  `--bare`, and runs it from `/` so no project settings or hooks load. Defaults
+  use `~/.local/share/claude-usage/{work,personal}` as the config directory; a
+  missing directory is reported, not created. `claude/plain` stays login-only,
+  as do `token_env`-only entries other than `work`/`personal`.
+  - Reported: weekly (all models) and 5-hour (`Current session`) usage and
+    resets; the Fable weekly window is in `extra.fable_weekly_used_pct` /
+    `extra.fable_weekly_resets_at`, other models in `extra.weekly_by_model`.
+  - **No 5-hour limit:** when `/usage` has no session line (Ultra), the
+    `five_hour_*` fields stay `null`, `extra.five_hour_window` is `"none"`
+    (otherwise `"limited"`), and text output shows `five_hour=none (Ultra)`.
+    Routing applies no 5-hour constraint.
+  - **Cache:** successful reads are cached per account in
+    `$XDG_STATE_HOME/switchboard/claude-usage-cache-<profile>.json` (mode 0600,
+    normalized values only) for `claude_usage_cache_ttl` (default `"3m"`; `"0s"`
+    disables). Cached rows say so in `source` and add
+    `extra.cache_age_seconds`. `--dry-run` and `classify` never write it.
+    Routing's `usage_cache_ttl` cache applies on top.
+  - The output is human-readable text, so a Claude Code release can change it.
+    A failed or unrecognized read is named in the row's `error`.
+- **Claude `statusLine` fallback:** if the live read fails, `sb` uses the last
+  statusline snapshot. To record snapshots, add
+  `"statusLine": {"type": "command", "command": "sb statusline"}` to the
+  account's `settings.json`.
 - **Antigravity (`agy`)** uses one implicit `agy/personal` until you declare any
   `agy/...` entries. Accounts sharing a `quota_pool` share one allowance:
   automatic selection only ever considers the first configured member, so `sb`
