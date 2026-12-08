@@ -49,6 +49,7 @@ type CLI struct {
 	Doctor             struct{} `cmd:"" help:"Check local prerequisites without changing them."`
 	Usage              struct{} `cmd:"" help:"Read safe live usage; unknown values remain null."`
 	Schema             struct{} `cmd:"" help:"Describe actual commands and output contracts."`
+	ACP                struct{} `cmd:"" help:"Run an ACP agent over stdio."`
 	MCP                struct{} `cmd:"" help:"Run a stdio MCP server exposing switchboard tools for grokbot and other agents."`
 	Classify           struct {
 		Task string `arg:"" help:"Task to classify without launching."`
@@ -90,7 +91,11 @@ type App struct {
 	// Terminal overrides terminal detection of Out (tests).
 	Terminal *bool
 	// report, when set, receives the accounts an exec used (for MCP).
-	report *execReport
+	report     *execReport
+	acpSignals chan os.Signal
+	acpContext context.Context
+	acpDir     string
+	acpFail    *string
 }
 
 func Main(args []string) int {
@@ -111,9 +116,21 @@ func (a *App) value(k string) string {
 	}
 	return ""
 }
-func (a *App) fail(code int, msg string) int { fmt.Fprintln(a.Err, "sb: "+msg); return code }
+
+func (a *App) diagnostic(msg string) {
+	fmt.Fprintln(a.Err, "sb: "+msg)
+}
+
+func (a *App) fail(code int, msg string) int {
+	if a.acpFail != nil {
+		*a.acpFail = msg
+	}
+	a.diagnostic(msg)
+	return code
+}
+
 func normalize(args []string) []string {
-	known := map[string]bool{"feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "status": true, "doctor": true, "usage": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
+	known := map[string]bool{"feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" {
@@ -219,6 +236,12 @@ parsedVersion:
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
 			"entry_keys": map[string]string{"tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
 		}, "cooldown_contract": cooldownContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
+	}
+	if name == "acp" {
+		if c.DryRun {
+			return a.fail(2, "acp does not support --dry-run")
+		}
+		return a.serveACP(c)
 	}
 	if name == "mcp" {
 		return a.serveMCP(c)

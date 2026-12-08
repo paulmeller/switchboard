@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,7 +35,15 @@ type handoffStep struct {
 // last child's.
 func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, order []string, pick provider.Account) int {
 	// An interrupt or termination of sb ends the job; it must not start another.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	parent := context.Background()
+	if a.acpContext != nil {
+		parent = a.acpContext
+	}
+	ctx, stop := context.WithCancel(parent)
+	if a.acpContext == nil {
+		stop()
+		ctx, stop = signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	}
 	defer stop()
 
 	job, prompt, max := pick.Tool, c.Run.Task, conf.Handoff.MaxHandoffs
@@ -53,6 +62,15 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 				a.report.Limit = run.limit.kind
 			}
 		}
+		if a.acpFail != nil && run.code != 0 {
+			reason := fmt.Sprintf("%s exited %d", pick.ID(), run.code)
+			if pick.Tool == "codex" && (strings.Contains(string(run.stderr), "Not inside a trusted directory") || strings.Contains(string(run.stderr), "--skip-git-repo-check was not specified")) {
+				reason += " (Codex refuses to run outside a trusted git directory)"
+			} else {
+				reason += "; see sb's stderr log"
+			}
+			*a.acpFail = reason
+		}
 		switch {
 		case run.limit == nil || run.code >= 128 || ctx.Err() != nil:
 			return run.code
@@ -62,7 +80,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		case !conf.Handoff.Enabled || max == 0:
 			return run.code
 		case n >= max:
-			fmt.Fprintf(a.Err, "sb: handoff stopped: max_handoffs (%d) reached; exit status %d\n", max, run.code)
+			a.fail(run.code, fmt.Sprintf("handoff stopped: max_handoffs (%d) reached; exit status %d", max, run.code))
 			return run.code
 		}
 		codexLimited = codexLimited || pick.Tool == "codex"
@@ -72,7 +90,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			return run.code
 		}
 		if err != nil {
-			fmt.Fprintf(a.Err, "sb: handoff stopped: %v; exit status %d\n", err, run.code)
+			a.fail(run.code, fmt.Sprintf("handoff stopped: %v; exit status %d", err, run.code))
 			return run.code
 		}
 		why := "handoff from " + pick.ID() + ": " + run.limit.kind
@@ -85,7 +103,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			case held:
 				note = " (Codex primary " + conf.Registry.CodexPrimary().ID() + " is limited, so no Codex account is used: [handoff] codex_account_hop is off)"
 			}
-			fmt.Fprintf(a.Err, "sb: handoff stopped: no eligible account to continue from %s%s; exit status %d\n", pick.ID(), note, run.code)
+			a.fail(run.code, fmt.Sprintf("handoff stopped: no eligible account to continue from %s%s; exit status %d", pick.ID(), note, run.code))
 			return run.code
 		}
 		reset, detail := "", run.limit.kind
@@ -96,7 +114,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		prompt = handoff.Briefing{
 			Task: c.Run.Task, Previous: pick.ID(), Kind: run.limit.kind, Reset: reset,
 			Number: n + 1, Max: max,
-			Git: handoff.ReadGit(ctx, a.Env), Output: run.stdout,
+			Git: handoff.ReadGitDir(ctx, a.Env, a.acpDir), Output: run.stdout,
 		}.Text(conf.Handoff.BriefingMaxBytes)
 		if ctx.Err() != nil {
 			return run.code

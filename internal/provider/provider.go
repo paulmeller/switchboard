@@ -324,14 +324,45 @@ type Runner func(string, []string, []string) (int, error)
 
 // RunWithIO returns a Runner bound to explicit stdio streams (for headless/MCP).
 func RunWithIO(in io.Reader, out, errOut io.Writer) Runner {
+	return RunWithContext(context.Background(), "", in, out, errOut)
+}
+
+func RunWithContext(ctx context.Context, dir string, in io.Reader, out, errOut io.Writer) Runner {
+	return runWithContext(ctx, dir, in, out, errOut, false)
+}
+
+// RunACP isolates the child process group so cancellation also stops descendants.
+func RunACP(ctx context.Context, dir string, in io.Reader, out, errOut io.Writer) Runner {
+	return runWithContext(ctx, dir, in, out, errOut, true)
+}
+
+func runWithContext(ctx context.Context, dir string, in io.Reader, out, errOut io.Writer, group bool) Runner {
 	return func(path string, args, env []string) (int, error) {
-		c := exec.Command(path, args...)
+		c := exec.CommandContext(ctx, path, args...)
+		if group {
+			c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			c.WaitDelay = 600 * time.Millisecond
+			c.Cancel = func() error {
+				pid := c.Process.Pid
+				err := syscall.Kill(-pid, syscall.SIGTERM)
+				go func() {
+					time.Sleep(300 * time.Millisecond)
+					_ = syscall.Kill(-pid, syscall.SIGKILL)
+				}()
+				return err
+			}
+		}
+		c.Dir = dir
 		c.Env, c.Stdin, c.Stdout, c.Stderr = env, in, out, errOut
 		// Only matters when out/errOut are not files (pipes are then used): do
 		// not wait forever on a background process still holding one open.
-		c.WaitDelay = 5 * time.Second
+		if !group {
+			c.WaitDelay = 5 * time.Second
+		}
 		signals := make(chan os.Signal, 8)
-		signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+		if !group {
+			signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+		}
 		defer signal.Stop(signals)
 		if err := c.Start(); err != nil {
 			return 1, err

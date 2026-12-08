@@ -75,6 +75,40 @@ sb --dry-run 'refactor the config parser'
 sb 'implement the parser'
 ```
 
+## Use sb as an ACP agent (Zed)
+
+Run `sb acp` as an ACP agent for Zed. Each prompt is routed through the same
+headless execution, account selection, cooldowns and handoff as `sb exec`.
+Configure Zed's `settings.json` ([Custom Agents](https://zed.dev/docs/ai/external-agents)):
+
+```json
+{"agent_servers": {"switchboard": {"type": "custom", "command": "sb", "args": ["acp"], "env": {}}}}
+```
+
+Use the full path to `sb` if it is not on Zed's PATH. Zed's `dev: open acp
+logs` command helps debug. `mcpServers` supplied by the client are ignored.
+`--config`, `--no-log`, `--account`, and `SB_ACCOUNT` apply; `--dry-run` is
+rejected. Requests before initialization are accepted. A failed routed run returns a JSON-RPC error -32603 with a safe sb reason
+([ACP errors](https://agentclientprotocol.com/protocol/v1/error): the receiver failed unexpectedly).
+Child failures name the final account and exit code. A fixed Codex trusted-directory
+hint appears only when the child's stderr contains a known refusal; otherwise the
+message points to sb's stderr log. Replay keeps failed prompts without their replies
+and drops cancelled turns. Cancellation and client disconnect stop child process
+groups; disconnect exits 0 after cleanup. SIGINT, SIGTERM and SIGHUP also stop
+process groups and exit with 128 plus the signal number. Requests are limited to
+32 MiB per line; oversized lines receive -32600 and serving continues. A second
+prompt on a busy session receives -32602 with a session busy message. An unknown
+session receives -32002 "session not found" with the requested `sessionId` in error data.
+
+**Limitations (spike)**
+
+- Text only; no tool calls, diffs, plans, permissions, client filesystem or terminal.
+- No session/load, authentication, modes, or MCP server passthrough.
+- Each turn is a fresh routed run with bounded replayed context, not a resumed CLI session.
+- No streaming of tool activity. Output is whatever the CLI prints in headless
+  mode; some CLIs print little until the end, so chunks can arrive late or in one piece.
+- One prompt at a time per session.
+
 ## Profiles & Accounts
 
 Declare your accounts in `$XDG_CONFIG_HOME/switchboard/config.toml` (default
