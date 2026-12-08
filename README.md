@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/banner.jpg" alt="Switchboard: an octopus operator and robot agents at a vintage telephone exchange" width="100%"></p>
-
 # switchboard
+
+![An octopus operator and robot agents, including Grok Bot, plugging cables into a vintage telephone switchboard](docs/banner.jpg)
 
 [![ci](https://github.com/paulmeller/switchboard/actions/workflows/ci.yml/badge.svg)](https://github.com/paulmeller/switchboard/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
