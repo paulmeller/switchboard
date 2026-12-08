@@ -126,6 +126,20 @@ redact_task = false # true: task=null, SHA-256 of raw task bytes retained
 auto = true
 default = "1h"
 
+# Mid-task handoff (`sb exec` and MCP sb_exec only): when the running account
+# hits a limit, continue on the next eligible account (same family first) with a
+# briefing: the original task, git status/diff --stat and the last output. That
+# output may go to a different provider. Pinned runs never hand off, and it
+# needs [cooldown] auto = true.
+[handoff]
+enabled = true
+max_handoffs = 2          # per job; 0 disables
+# OpenAI have asked people not to use multiple accounts to get around Codex rate
+# limits (https://github.com/openai/codex/issues/20884), so a job limited on one
+# Codex account moves to another family unless this is true.
+codex_account_hop = false
+briefing_max_bytes = 8192 # 1024..65536; the original task is never cut
+
 # Optional `sb rex` settings; env vars (SB_REX_SERVER, SB_REX_STATE,
 # SB_REX_LOG_ROOT) override these. There is no default server.
 # [rex]

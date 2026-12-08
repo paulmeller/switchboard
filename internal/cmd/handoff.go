@@ -1,0 +1,156 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"switchboard/internal/config"
+	"switchboard/internal/decision"
+	"switchboard/internal/handoff"
+	"switchboard/internal/picker"
+	"switchboard/internal/provider"
+	"switchboard/internal/state"
+)
+
+// execReport is what MCP sb_exec returns besides output: ids and kinds only.
+type execReport struct {
+	Account  string        `json:"account"`         // account that ran last
+	Limit    string        `json:"limit,omitempty"` // set if that run also ended on a limit
+	Handoffs []handoffStep `json:"handoffs"`
+}
+
+type handoffStep struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Kind string `json:"kind"`
+}
+
+// execWithHandoff runs a headless job and, while the running account hits a
+// limit, continues it on the next eligible one. The exit status is always the
+// last child's.
+func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, order []string, pick provider.Account) int {
+	// An interrupt or termination of sb ends the job; it must not start another.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	defer stop()
+
+	job, prompt, max := pick.Tool, c.Run.Task, conf.Handoff.MaxHandoffs
+	tried := map[string]bool{}
+	codexLimited := false
+	app := *a
+	for n := 0; ; n++ {
+		tried[pick.ID()] = true
+		run, err := app.launchAndLog(c, conf, d, conf.Registry.Spec(pick), provider.HeadlessArgs(pick, prompt), true)
+		if err != nil {
+			return a.fail(1, err.Error())
+		}
+		if a.report != nil {
+			a.report.Account, a.report.Limit = pick.ID(), ""
+			if run.limit != nil {
+				a.report.Limit = run.limit.kind
+			}
+		}
+		switch {
+		case run.limit == nil || run.code >= 128 || ctx.Err() != nil:
+			return run.code
+		case conf.Pin != "":
+			fmt.Fprintln(a.Err, "sb: handoff is disabled for pinned runs")
+			return run.code
+		case !conf.Handoff.Enabled || max == 0:
+			return run.code
+		case n >= max:
+			fmt.Fprintf(a.Err, "sb: handoff stopped: max_handoffs (%d) reached; exit status %d\n", max, run.code)
+			return run.code
+		}
+		codexLimited = codexLimited || pick.Tool == "codex"
+		codex := !codexLimited || conf.Handoff.CodexAccountHop
+		next, err := a.nextAccount(ctx, c, conf, handoff.Families(order, pick.Tool, job, conf.AllowMeteredFallback, codex), tried)
+		if ctx.Err() != nil {
+			return run.code
+		}
+		if err != nil {
+			fmt.Fprintf(a.Err, "sb: handoff stopped: %v; exit status %d\n", err, run.code)
+			return run.code
+		}
+		why := "handoff from " + pick.ID() + ": " + run.limit.kind
+		if !next.Valid() {
+			a.logDecision(c, conf, decision.Decision{Source: "rules", Reason: why + "; no eligible account"})
+			note := ""
+			if !codex {
+				note = " (other Codex accounts are not used: [handoff] codex_account_hop is off)"
+			}
+			fmt.Fprintf(a.Err, "sb: handoff stopped: no eligible account to continue from %s%s; exit status %d\n", pick.ID(), note, run.code)
+			return run.code
+		}
+		reset, detail := "", run.limit.kind
+		if !run.limit.reset.IsZero() {
+			reset = sydneyClock(run.limit.reset, time.Now())
+			detail += ", resets " + reset
+		}
+		prompt = handoff.Briefing{
+			Task: c.Run.Task, Previous: pick.ID(), Kind: run.limit.kind, Reset: reset,
+			Number: n + 1, Max: max,
+			Git: handoff.ReadGit(ctx, a.Env), Output: run.stdout,
+		}.Text(conf.Handoff.BriefingMaxBytes)
+		if ctx.Err() != nil {
+			return run.code
+		}
+		fmt.Fprintf(a.Err, "sb: handoff %d/%d %s -> %s (%s)\n", n+1, max, pick.ID(), next.ID(), detail)
+		if a.report != nil {
+			a.report.Handoffs = append(a.report.Handoffs, handoffStep{From: pick.ID(), To: next.ID(), Kind: run.limit.kind})
+		}
+		d = decision.Decision{Record: decision.Record{Family: next.Tool, Account: next.ID()}, Source: "rules", Reason: why}
+		pick = next
+		// The first run may have consumed part of stdin; later ones get none.
+		app.In = nil
+	}
+}
+
+// nextAccount applies routing's own eligibility and ranking to each family in
+// turn, skipping accounts this job already used. Only auto-eligible accounts are
+// considered, so shared quota pool rules hold. A zero account means none.
+func (a *App) nextAccount(ctx context.Context, c CLI, conf config.Config, families []string, tried map[string]bool) (provider.Account, error) {
+	statePath := state.Path(a.Home, a.value("XDG_STATE_HOME"))
+	s, err := state.Load(statePath)
+	if err != nil {
+		return provider.Account{}, err
+	}
+	probe := a.Probe
+	if probe == nil {
+		probe = provider.Live{Home: a.Home, Env: a.Env}
+	}
+	now := time.Now()
+	for _, family := range families {
+		statuses := []provider.Status{}
+		for _, spec := range conf.Registry {
+			if spec.Tool == family && !tried[spec.ID()] && conf.Registry.Auto(spec.Account) && s.Eligible(spec.Account, now) {
+				statuses = append(statuses, probe.Status(ctx, spec))
+			}
+		}
+		if len(statuses) == 0 {
+			continue
+		}
+		rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
+		pick, _, _ := picker.Pick(conf.Registry, []string{family}, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now)
+		if pick.Valid() {
+			return pick, nil
+		}
+	}
+	return provider.Account{}, nil
+}
+
+func handoffContract() map[string]any {
+	return map[string]any{
+		"applies_to":    "sb exec and MCP sb_exec, unpinned, when a run ends on a detected rate or usage limit (needs [cooldown] auto); never on --dry-run",
+		"config":        map[string]any{"enabled": true, "max_handoffs": 2, "codex_account_hop": false, "briefing_max_bytes": 8192},
+		"order":         []string{"other eligible accounts in the same family, usual ranking", "other families in the usual fallback order; never into agy; grok only if selected or allow_metered_fallback"},
+		"codex":         "after a Codex limit no other Codex account is used unless codex_account_hop",
+		"exit_status":   "the last child's, including when no account is left or max_handoffs is reached; 3 stays 'nothing could be launched'",
+		"stderr":        "sb: handoff <n>/<max> <from> -> <to> (<kind>[, resets <time>])",
+		"briefing":      "in memory and the next child's argv only; never written by sb",
+		"mcp_last_item": map[string]string{"account": "id that ran last", "limit": "rate_limit|usage_limit; omitted if the last run hit none", "handoffs": "array of {from, to, kind}"},
+	}
+}

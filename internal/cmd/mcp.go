@@ -94,12 +94,12 @@ func mcpTools() []map[string]any {
 		},
 		{
 			"name":        "sb_exec",
-			"description": "Stripe and run a coding task non-interactively on the best available subscription CLI (claude -p, codex exec, agy --print, or grok -p).",
+			"description": "Stripe and run a coding task non-interactively on the best available subscription CLI (claude -p, codex exec, agy --print, or grok -p). If that account hits a rate or usage limit mid-task, the job is handed off to the next eligible account with a short briefing (not for pinned accounts). The last content item is JSON naming the account that ran last and the handoff chain.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"task":    map[string]any{"type": "string", "description": "Task prompt to execute headlessly"},
-					"account": map[string]any{"type": "string", "description": "Optional tool/profile pin"},
+					"account": map[string]any{"type": "string", "description": "Optional tool/profile pin; disables handoff"},
 				},
 				"required": []string{"task"},
 			},
@@ -180,6 +180,7 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 			args = append(args, "--account="+acct)
 		}
 		args = append(args, "exec", "--", task)
+		sub.report = &execReport{Handoffs: []handoffStep{}}
 	case "sb_status":
 		args = append(args, "--json", "status")
 	case "sb_usage":
@@ -209,8 +210,15 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 	if code != 0 {
 		text = fmt.Sprintf("exit %d: %s", code, text)
 	}
+	content := []map[string]any{{"type": "text", "text": text}}
+	// Account ids and limit kinds only; empty when nothing was launched.
+	if sub.report != nil && sub.report.Account != "" {
+		if b, err := json.Marshal(sub.report); err == nil {
+			content = append(content, map[string]any{"type": "text", "text": string(b)})
+		}
+	}
 	return map[string]any{
-		"content": []map[string]any{{"type": "text", "text": text}},
+		"content": content,
 		"isError": code != 0,
 	}, nil
 }
