@@ -359,7 +359,7 @@ the [ACP errors page](https://agentclientprotocol.com/protocol/v1/error) defines
 as an unexpected receiver failure. Child failures name the final account and exit
 code, with a fixed Codex trusted-directory hint only when the final child stderr
 contains a known refusal, or otherwise a pointer to sb's stderr log. Parse errors use -32700, unknown requests -32601, invalid
-parameters or a busy session -32602 ("session busy: a prompt is already running"), and session ID generation failure -32603.
+parameters or a busy session -32602 ("session busy: a prompt is already running"), unknown sessions -32002 ("session not found", with the requested `sessionId` in error data), and session ID generation failure -32603.
 Unknown notifications are ignored. `--dry-run` is rejected with exit 2.
 
 The spike has no tool calls, diffs, plans, permission requests, client filesystem

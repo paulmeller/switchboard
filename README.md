@@ -97,7 +97,8 @@ and drops cancelled turns. Cancellation and client disconnect stop child process
 groups; disconnect exits 0 after cleanup. SIGINT, SIGTERM and SIGHUP also stop
 process groups and exit with 128 plus the signal number. Requests are limited to
 32 MiB per line; oversized lines receive -32600 and serving continues. A second
-prompt on a busy session receives -32602 with a session busy message.
+prompt on a busy session receives -32602 with a session busy message. An unknown
+session receives -32002 "session not found" with the requested `sessionId` in error data.
 
 **Limitations (spike)**
 

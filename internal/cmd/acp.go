@@ -267,13 +267,13 @@ serve:
 			s.reply(req.ID, map[string]any{"sessionId": id}, 0)
 		case "session/prompt":
 			var p struct {
-				SessionID string `json:"sessionId"`
+				SessionID *string `json:"sessionId"`
 				Prompt    []struct {
 					Type string `json:"type"`
 					Text string `json:"text"`
 				} `json:"prompt"`
 			}
-			if json.Unmarshal(req.Params, &p) != nil {
+			if json.Unmarshal(req.Params, &p) != nil || p.SessionID == nil {
 				s.reply(req.ID, nil, -32602)
 				continue
 			}
@@ -285,13 +285,18 @@ serve:
 			}
 			task := strings.Join(parts, "\n\n")
 			s.mu.Lock()
-			session := s.sessions[p.SessionID]
-			if session != nil && session.cancel != nil {
+			session := s.sessions[*p.SessionID]
+			if session == nil {
+				s.mu.Unlock()
+				s.send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32002, "message": "session not found", "data": map[string]any{"sessionId": *p.SessionID}}})
+				continue
+			}
+			if session.cancel != nil {
 				s.mu.Unlock()
 				s.reply(req.ID, nil, -32602, "session busy: a prompt is already running")
 				continue
 			}
-			if session == nil || task == "" {
+			if task == "" {
 				s.mu.Unlock()
 				s.reply(req.ID, nil, -32602)
 				continue
@@ -362,7 +367,7 @@ serve:
 				} else {
 					s.reply(id, map[string]any{"stopReason": "end_turn"}, 0)
 				}
-			}(append(json.RawMessage(nil), req.ID...), p.SessionID, task, history, cwd, session)
+			}(append(json.RawMessage(nil), req.ID...), *p.SessionID, task, history, cwd, session)
 		default:
 			s.reply(req.ID, nil, -32601)
 		}

@@ -93,8 +93,15 @@ func TestACP(t *testing.T) {
 		t.Fatal("unknown method")
 	}
 	write(`{"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"missing","prompt":[{"type":"text","text":"x"}]}}`)
-	if read()["error"].(map[string]any)["code"] != float64(-32602) {
-		t.Fatal("unknown session")
+	if e := read()["error"].(map[string]any); e["code"] != float64(-32002) || e["message"] != "session not found" || e["data"].(map[string]any)["sessionId"] != "missing" {
+		t.Fatalf("unknown session: %v", e)
+	}
+	write(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"missing"}}`)
+	for _, params := range []string{`{}`, `{"sessionId":null}`, `{"sessionId":42}`, `[]`} {
+		write(fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":%s}`, params))
+		if e := read()["error"].(map[string]any); e["code"] != float64(-32602) || e["message"] != "invalid params" {
+			t.Fatalf("invalid session ID %s: %v", params, e)
+		}
 	}
 	_ = send.Close()
 	if code := <-done; code != 0 {
