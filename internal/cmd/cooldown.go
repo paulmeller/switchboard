@@ -173,7 +173,7 @@ func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hi
 		if kind == limits.RateLimit {
 			what = "a rate limit"
 		}
-		fmt.Fprintf(a.Err, "sb: %s hit %s; cooldown until %s (from %s)\n", id, what, sydneyClock(until, now), source)
+		a.diagnostic(fmt.Sprintf("%s hit %s; cooldown until %s (from %s)", id, what, sydneyClock(until, now), source))
 	}
 	return limit
 }

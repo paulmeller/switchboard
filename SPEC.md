@@ -350,7 +350,7 @@ Child stdout is wrapped in `session/update` notifications with `sessionId` and
 Only JSON-RPC messages appear on stdout; diagnostics and child stderr go to
 stderr. Prompt responses use `stopReason: "end_turn"`, or `"cancelled"` when
 cancelled. Cancellation kills the directly launched child; subprocesses it
-spawns may survive. Failed routed runs emit a generic safe failure chunk and
+spawns may survive. Failed routed runs emit a failure chunk with sb’s own reason when available, and
 return `end_turn`. Parse errors use -32700, unknown requests -32601, invalid
 parameters or a busy session -32602, and session ID generation failure -32603.
 Unknown notifications are ignored. `--dry-run` is rejected with exit 2.

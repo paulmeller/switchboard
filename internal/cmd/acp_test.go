@@ -144,3 +144,52 @@ func TestACPCancel(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestACPFailedRoutingReportsReason(t *testing.T) {
+	r := newHandoffRig(t, "", "")
+	r.app.Probe = &fakeProbe{}
+	input, send := io.Pipe()
+	output, receive := io.Pipe()
+	r.app.In, r.app.Out = input, receive
+	done := make(chan int, 1)
+	go func() { done <- r.app.Run([]string{"--no-log", "acp"}); _ = receive.Close() }()
+	scan := bufio.NewScanner(output)
+	read := func() map[string]any {
+		t.Helper()
+		if !scan.Scan() {
+			t.Fatalf("missing JSON-RPC message: %v", scan.Err())
+		}
+		var m map[string]any
+		if json.Unmarshal(scan.Bytes(), &m) != nil || m["jsonrpc"] != "2.0" {
+			t.Fatalf("invalid JSON-RPC: %s", scan.Text())
+		}
+		return m
+	}
+	cwd, _ := os.Getwd()
+	b, _ := json.Marshal(cwd)
+	_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/new\",\"params\":{\"cwd\":%s}}\n", b)
+	id := read()["result"].(map[string]any)["sessionId"].(string)
+	_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/prompt\",\"params\":{\"sessionId\":%q,\"prompt\":[{\"type\":\"text\",\"text\":\"test\"}]}}\n", id)
+	m := read()
+	if m["method"] != "session/update" {
+		t.Fatal(m)
+	}
+	update := m["params"].(map[string]any)["update"].(map[string]any)
+	text := update["content"].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "routed run failed (exit 3)") || !strings.Contains(text, "no eligible signed-in account") {
+		t.Fatal(text)
+	}
+	if m = read(); m["result"].(map[string]any)["stopReason"] != "end_turn" {
+		t.Fatal(m)
+	}
+	_ = send.Close()
+	if code := <-done; code != 0 {
+		t.Fatal(code)
+	}
+	if scan.Scan() {
+		t.Fatalf("unexpected stdout: %s", scan.Text())
+	}
+	if !strings.Contains(r.diag.String(), "no eligible signed-in account") {
+		t.Fatal(r.diag.String())
+	}
+}

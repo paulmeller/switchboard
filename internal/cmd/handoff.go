@@ -66,7 +66,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		case !conf.Handoff.Enabled || max == 0:
 			return run.code
 		case n >= max:
-			fmt.Fprintf(a.Err, "sb: handoff stopped: max_handoffs (%d) reached; exit status %d\n", max, run.code)
+			a.diagnostic(fmt.Sprintf("handoff stopped: max_handoffs (%d) reached; exit status %d", max, run.code))
 			return run.code
 		}
 		codexLimited = codexLimited || pick.Tool == "codex"
@@ -76,7 +76,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			return run.code
 		}
 		if err != nil {
-			fmt.Fprintf(a.Err, "sb: handoff stopped: %v; exit status %d\n", err, run.code)
+			a.diagnostic(fmt.Sprintf("handoff stopped: %v; exit status %d", err, run.code))
 			return run.code
 		}
 		why := "handoff from " + pick.ID() + ": " + run.limit.kind
@@ -89,7 +89,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			case held:
 				note = " (Codex primary " + conf.Registry.CodexPrimary().ID() + " is limited, so no Codex account is used: [handoff] codex_account_hop is off)"
 			}
-			fmt.Fprintf(a.Err, "sb: handoff stopped: no eligible account to continue from %s%s; exit status %d\n", pick.ID(), note, run.code)
+			a.diagnostic(fmt.Sprintf("handoff stopped: no eligible account to continue from %s%s; exit status %d", pick.ID(), note, run.code))
 			return run.code
 		}
 		reset, detail := "", run.limit.kind

@@ -208,6 +208,8 @@ func (a *App) serveACP(c CLI) int {
 				sub.Terminal = &terminal
 				sub.acpContext = ctx
 				sub.acpDir = cwd
+				var failure string
+				sub.acpFail = &failure
 				args := []string{}
 				if c.Config != "" {
 					args = append(args, "--config", c.Config)
@@ -225,7 +227,11 @@ func (a *App) serveACP(c CLI) int {
 				if ctx.Err() != nil {
 					reason = "cancelled"
 				} else if code != 0 {
-					s.chunk(sessionID, fmt.Sprintf("sb: routed run failed (exit %d)\n", code))
+					message := fmt.Sprintf("sb: routed run failed (exit %d)", code)
+					if failure != "" {
+						message += ": " + strings.TrimPrefix(failure, "sb: ")
+					}
+					s.chunk(sessionID, message+"\n")
 				}
 				s.mu.Lock()
 				session.history += "User: " + task + "\nAssistant: " + string(writer.output.Bytes()) + "\n"
