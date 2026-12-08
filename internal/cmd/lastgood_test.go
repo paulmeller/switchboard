@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,5 +112,77 @@ func TestUsageBurnFromFakeHistory(t *testing.T) {
 	r.app.UsageSource = headroomSource{}
 	if r.run("usage") != 0 || !strings.Contains(r.out.String(), "burn=+140.0%/h\tstop=") {
 		t.Fatal(r.out.String(), r.diag.String())
+	}
+}
+
+func TestUsageDryRunBurnAndOldRestore(t *testing.T) {
+	r := newLimitRig(t, "", nil...)
+	now := time.Now().UTC().Truncate(time.Second)
+	path := filepath.Join(r.home, ".local", "state", "switchboard", "usage-last-good.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := []byte(`{"codex/work":{"weekly_used_pct":10,"checked_at":"` + now.Add(-30*time.Minute).Format(time.RFC3339) + `"}}`)
+	if err := os.WriteFile(path, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failed := []usage.Row{{Tool: "codex", Profile: "work", Error: ptrString("failed")}}
+	restoreLastGood(failed, path, true)
+	if !failed[0].Stale || failed[0].WeeklyUsedPct == nil || *failed[0].WeeklyUsedPct != 10 {
+		t.Fatal(failed)
+	}
+	r.app.UsageSource = headroomSource{}
+	if r.run("--dry-run", "usage") != 0 || !strings.Contains(r.out.String(), "burn=+140.0%/h") {
+		t.Fatal(r.out.String(), r.diag.String())
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(old) {
+		t.Fatal("dry run changed history", err)
+	}
+}
+
+func ptrString(s string) *string { return &s }
+
+func TestUsageJSONBurnAndNull(t *testing.T) {
+	r := newLimitRig(t, "", nil...)
+	now := time.Now().UTC().Truncate(time.Second)
+	path := filepath.Join(r.home, ".local", "state", "switchboard", "usage-last-good.json")
+	h := usage.History{}
+	used := 10.0
+	h.Add([]usage.Row{{Tool: "codex", Profile: "work", WeeklyUsedPct: &used, CheckedAt: now.Add(-30 * time.Minute).Format(time.RFC3339)}}, now)
+	h.Save(path)
+	r.app.UsageSource = headroomSource{}
+	if r.run("usage", "--json") != 0 {
+		t.Fatal(r.diag.String())
+	}
+	var doc struct {
+		Accounts []map[string]any `json:"accounts"`
+	}
+	if err := json.Unmarshal(r.out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	found, grok, empty := false, false, false
+	for _, row := range doc.Accounts {
+		if row["tool"] == "codex" && row["profile"] == "work" {
+			found = true
+			if row["burn_pct_per_hour"] == nil || row["burn_window"] != "weekly" || row["reaches_stop_at"] == nil {
+				t.Fatal(row)
+			}
+		}
+		if row["tool"] == "grok" {
+			grok = true
+			if row["burn_pct_per_hour"] != nil || row["burn_window"] != nil || row["reaches_stop_at"] != nil {
+				t.Fatal(row)
+			}
+		}
+		if row["tool"] == "codex" && row["profile"] == "personal" {
+			empty = true
+			if row["burn_pct_per_hour"] != nil || row["burn_window"] != nil || row["reaches_stop_at"] != nil {
+				t.Fatal(row)
+			}
+		}
+	}
+	if !found || !grok || !empty {
+		t.Fatal(doc)
 	}
 }
