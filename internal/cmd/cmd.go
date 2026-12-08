@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"switchboard/internal/decision"
@@ -317,6 +319,7 @@ parsedVersion:
 			return a.fail(2, err.Error())
 		}
 		lines := []string{"Usage (read-only sources; login is not a credit claim)"}
+		table := [][]string{{"Tool", "Account", "Used this week", "Used 5h", "Status", "Last read", "Burn/h", "Stop at", "Domain", "Note"}}
 		for i := range r.Accounts {
 			v := &r.Accounts[i]
 			status := "available"
@@ -327,6 +330,17 @@ parsedVersion:
 				t := sydneyRFC3339(until)
 				v.CooldownUntil = &t
 				status = "cooldown until " + sydneyClock(until, now)
+			}
+			humanStatus := status
+			note, lastRead := "-", "-"
+			if v.Error != nil && !v.Stale && v.CooldownUntil == nil && status != "exhausted" {
+				humanStatus = "unavailable"
+				note = *v.Error
+			}
+			if v.Stale && v.LastGoodAt != nil {
+				if at, err := time.Parse(time.RFC3339, *v.LastGoodAt); err == nil {
+					lastRead = sydneyClock(at, now)
+				}
 			}
 			if v.Error != nil && !v.Stale && v.CooldownUntil == nil && status != "exhausted" {
 				status = *v.Error
@@ -355,7 +369,24 @@ parsedVersion:
 			if v.Extra["five_hour_window"] == "none" {
 				five = "none (Ultra)"
 			}
+			weekCell, fiveCell, domain := "-", "-", "-"
+			if v.WeeklyUsedPct != nil {
+				weekCell = percent(v.WeeklyUsedPct)
+			}
+			if v.FiveHourUsedPct != nil {
+				fiveCell = percent(v.FiveHourUsedPct)
+			}
+			if v.Extra["five_hour_window"] == "none" {
+				fiveCell = "none (Ultra)"
+			}
+			if v.EmailDomain != nil {
+				domain = *v.EmailDomain
+			}
+			table = append(table, []string{v.Tool, v.Profile, weekCell, fiveCell, humanStatus, lastRead, burnText, stopText, domain, note})
 			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s\tdomain=%s\tburn=%s\tstop=%s", v.Tool, v.Profile, usedPercent(v.WeeklyUsedPct), five, status, domainText(v.EmailDomain), burnText, stopText))
+		}
+		if !c.JSON && !c.Plain {
+			lines = append(lines[:1], alignedTable(table)...)
 		}
 		if e := a.emit(c, r, lines); e != 0 {
 			return e
@@ -369,6 +400,7 @@ parsedVersion:
 		}
 		rows, cooldowns := a.withCooldowns(a.statuses(background, reg))
 		lines := []string{}
+		table := [][]string{{"Tool", "Account", "Login", "Cooldown", "Domain", "Note"}}
 		code := 0
 		for i, r := range rows {
 			s := "unknown"
@@ -385,7 +417,15 @@ parsedVersion:
 			if r.Error != nil {
 				diagnostic = *r.Error
 			}
+			domain := "-"
+			if r.EmailDomain != nil {
+				domain = *r.EmailDomain
+			}
+			table = append(table, []string{r.Tool, r.Profile, s, strings.TrimPrefix(cooldowns[i], "cooldown "), domain, diagnostic})
 			lines = append(lines, r.Tool+"\t"+r.Profile+"\t"+s+"\t"+diagnostic+"\t"+cooldowns[i]+"\tdomain="+domainText(r.EmailDomain))
+		}
+		if !c.JSON && !c.Plain {
+			lines = alignedTable(table)
 		}
 		if e := a.emit(c, map[string]any{"accounts": rows, "notice": "Login status does not imply usable credits."}, lines); e != 0 {
 			return e
@@ -885,4 +925,14 @@ func domainText(v *string) string {
 		return "null"
 	}
 	return *v
+}
+
+func alignedTable(rows [][]string) []string {
+	var b bytes.Buffer
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	for _, row := range rows {
+		fmt.Fprintln(w, strings.Join(row, "\t"))
+	}
+	_ = w.Flush()
+	return strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
 }

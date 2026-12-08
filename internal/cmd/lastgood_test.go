@@ -35,18 +35,18 @@ func TestLastGoodPersistsAndDryRunIsReadOnly(t *testing.T) {
 func TestUsageCooldownOverridesSourceErrorAndLastGoodEndToEnd(t *testing.T) {
 	r := newLimitRig(t, "", nil...)
 	r.app.UsageSource = profileUsage{"codex/work": 16}
-	if r.run("usage") != 0 || !strings.Contains(r.out.String(), "codex\twork\tweekly=used:16%") {
+	if r.run("--plain", "usage") != 0 || !strings.Contains(r.out.String(), "codex\twork\tweekly=used:16%") {
 		t.Fatal(r.out.String(), r.diag.String())
 	}
 	r.app.UsageSource = usage.Unsupported{}
-	_ = r.run("usage")
+	_ = r.run("--plain", "usage")
 	if !strings.Contains(r.out.String(), "weekly=used:16%") || !strings.Contains(r.out.String(), "last read ") {
 		t.Fatal(r.out.String())
 	}
 	if r.run("cooldown", "claude/work") != 0 {
 		t.Fatal(r.diag.String())
 	}
-	_ = r.run("usage")
+	_ = r.run("--plain", "usage")
 	for _, line := range strings.Split(r.out.String(), "\n") {
 		if strings.HasPrefix(line, "claude\twork\t") && strings.Contains(line, "cooldown until ") {
 			return
@@ -110,7 +110,7 @@ func TestUsageBurnFromFakeHistory(t *testing.T) {
 	history.Add([]usage.Row{{Tool: "codex", Profile: "work", WeeklyUsedPct: &used, CheckedAt: now.Add(-30 * time.Minute).Format(time.RFC3339)}}, now)
 	history.Save(historyPath)
 	r.app.UsageSource = headroomSource{}
-	if r.run("usage") != 0 || !strings.Contains(r.out.String(), "burn=+140.0%/h\tstop=") {
+	if r.run("--plain", "usage") != 0 || !strings.Contains(r.out.String(), "burn=+140.0%/h\tstop=") {
 		t.Fatal(r.out.String(), r.diag.String())
 	}
 }
@@ -132,7 +132,7 @@ func TestUsageDryRunBurnAndOldRestore(t *testing.T) {
 		t.Fatal(failed)
 	}
 	r.app.UsageSource = headroomSource{}
-	if r.run("--dry-run", "usage") != 0 || !strings.Contains(r.out.String(), "burn=+140.0%/h") {
+	if r.run("--dry-run", "--plain", "usage") != 0 || !strings.Contains(r.out.String(), "burn=+140.0%/h") {
 		t.Fatal(r.out.String(), r.diag.String())
 	}
 	after, err := os.ReadFile(path)

@@ -1,0 +1,7 @@
+Usage (read-only sources; login is not a credit claim)
+claude	work	weekly=used:96%	five_hour=none (Ultra)	cooldown until Thu 1 Jan 11:00 AEDT	domain=null	burn=n/a	stop=n/a
+claude	personal	weekly=null	five_hour=null	no verified safe source; quota unavailable	domain=null	burn=n/a	stop=n/a
+codex	work	weekly=null	five_hour=used:39%	available; last read Thu 1 Jan 11:00 AEDT	domain=null	burn=n/a	stop=n/a
+codex	personal	weekly=used:10.56%	five_hour=null	available	domain=null	burn=n/a	stop=n/a
+agy	personal	weekly=null	five_hour=null	no verified safe source; quota unavailable	domain=null	burn=n/a	stop=n/a
+grok	cli	weekly=null	five_hour=null	no verified safe source; quota unavailable	domain=null	burn=n/a	stop=n/a

@@ -119,7 +119,7 @@ func TestUsageTextShowsNoFiveHourLimit(t *testing.T) {
 	}
 	var out, diag bytes.Buffer
 	a := App{Home: home, Out: &out, Err: &diag, UsageSource: usage.Sources{"claude": usage.Claude{Runner: claudeUsageRunner{}, Home: home}}}
-	if code := a.Run([]string{"usage"}); code != 0 {
+	if code := a.Run([]string{"--plain", "usage"}); code != 0 {
 		t.Fatal(code, diag.String())
 	}
 	if !strings.Contains(out.String(), "claude\twork\tweekly=used:57%\tfive_hour=none (Ultra)\tavailable\tdomain=null\tburn=n/a\tstop=n/a\n") {
@@ -156,7 +156,7 @@ func TestUsagePercentagesAreUsedNotLeft(t *testing.T) {
 		"claude": usage.Claude{Runner: runner, Home: home},
 		"codex":  usage.Codex{Runner: runner, Home: home},
 	}}
-	if code := a.Run([]string{"usage"}); code != 0 {
+	if code := a.Run([]string{"--plain", "usage"}); code != 0 {
 		t.Fatal(code, diag.String())
 	}
 	for _, want := range []string{
