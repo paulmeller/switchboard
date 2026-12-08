@@ -285,6 +285,15 @@ apart; mutating calls are never retried.
 6. **Handoff:** a headless job that hits a limit continues on the next account
    (see [Mid-task handoff](#mid-task-handoff)).
 
+### Reading `sb usage`
+
+- Percentages are **used**, not left.
+- Status values are `available`, `exhausted`, `cooldown until ...`, `last read ...` for a stale last-good reading, or a source error. Precedence is cooldown > exhausted > stale last-good > source error > available.
+- The `domain=` column shows the email domain only, or `null`.
+- Exhausted accounts are excluded from automatic selection; pins still work.
+- Each launch prints `sb: using <account>` on stderr.
+- A headless run that fails on a limit before any stdout sets a cooldown and retries the original prompt on the next eligible account. Pins never hop, and `codex_account_hop=false` still blocks other Codex accounts.
+
 ## Automatic cooldowns
 
 When a CLI launched by `sb` hits a rate or usage limit, that account is put on
@@ -477,5 +486,3 @@ See [SPEC.md](SPEC.md) for the full technical contract and safety invariants.
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
-Usage rows label percentages as used and include `domain=<email domain>` (or `null`). Status reports `available`, `exhausted`, `cooldown until ...`, `last read ...` for stale readings, or a source error; cooldown takes precedence. Exhausted accounts are excluded from automatic selection. Each launch prints `sb: using <tool>/<profile>` to stderr. When a headless run hits a limit before producing stdout, it retries the original prompt on an eligible account; unpinned non-TTY family launches also retry.
