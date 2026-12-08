@@ -64,7 +64,7 @@ type CLI struct {
 	} `cmd:"" help:"Route a task and exec the selected tool."`
 	Exec struct {
 		Task string `arg:"" help:"Task prompt to run non-interactively on the selected CLI."`
-	} `cmd:"" help:"Route a task and run the selected CLI in headless/print mode."`
+	} `cmd:"" help:"Route a task and run the selected CLI in headless/print mode; on a limit hit, hand off to the next account ([handoff])."`
 	Cooldown struct {
 		Account  string        `arg:"" help:"tool/profile"`
 		Duration time.Duration `help:"Local cooldown duration after a 429." default:"1h"`
@@ -89,6 +89,8 @@ type App struct {
 	Classifier  classifier.Classifier
 	// Terminal overrides terminal detection of Out (tests).
 	Terminal *bool
+	// report, when set, receives the accounts an exec used (for MCP).
+	report *execReport
 }
 
 func Main(args []string) int {
@@ -216,7 +218,7 @@ parsedVersion:
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts + 1 (claude/plain)", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
 			"entry_keys": map[string]string{"tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only; claude/plain login only), Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
-		}, "cooldown_contract": cooldownContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
+		}, "cooldown_contract": cooldownContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "mcp" {
 		return a.serveMCP(c)
@@ -561,14 +563,27 @@ parsedVersion:
 			}
 			lines = append(lines, fmt.Sprintf("candidate\t%s\tlogin=%s\tcooldown=%t\tweekly=%s\tweekly_reset=%s\t5h=%s\t5h_reset=%s\texhausted=%t\theadroom=%s\tchosen=%t", v.Account, login, v.Cooldown, percent(v.Weekly), reset(v.WeeklyReset), percent(v.Five), reset(v.FiveReset), v.Exhausted, percent(v.Headroom), v.Chosen))
 		}
+		if headless {
+			note := "handoffs happen only at run time; this shows the first pick"
+			switch {
+			case conf.Pin != "":
+				note = "pinned runs never hand off"
+			case !conf.Handoff.Enabled || conf.Handoff.MaxHandoffs == 0 || !conf.Cooldown.Auto:
+				note = "handoff is disabled by config"
+			}
+			fmt.Fprintln(a.Err, "sb: dry-run: "+note)
+		}
 		return a.emit(c, result, lines)
 	}
 	fmt.Fprintln(a.Err, "sb: "+line)
-	taskArgs := provider.TaskArgs(pick, c.Run.Task)
 	if headless {
-		taskArgs = provider.HeadlessArgs(pick, c.Run.Task)
+		return a.execWithHandoff(c, conf, d, order, pick)
 	}
-	return a.launchAndLog(c, conf, d, conf.Registry.Spec(pick), taskArgs, headless)
+	run, err := a.launchAndLog(c, conf, d, conf.Registry.Spec(pick), provider.TaskArgs(pick, c.Run.Task), false)
+	if err != nil {
+		return a.fail(1, err.Error())
+	}
+	return run.code
 }
 
 func (a *App) loginAccount(c CLI) int {

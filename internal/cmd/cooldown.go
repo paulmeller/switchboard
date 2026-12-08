@@ -33,13 +33,27 @@ func (a *App) terminal() bool {
 	return err != nil || !os.SameFile(info, null)
 }
 
+// limitHit is a limit that ended a run. reset is zero when no reset is known.
+type limitHit struct {
+	kind  string
+	reset time.Time
+}
+
+// runResult is one finished launch. stdout is the in-memory tail of a captured
+// run; like all output it must never be persisted or logged.
+type runResult struct {
+	code   int
+	limit  *limitHit
+	stdout []byte
+}
+
 // launchWatched launches the tool and, unless disabled, cools the account down
 // if the run hit a limit. The child's exit status is never changed.
 //
 // Without a terminal (and always for headless runs) output streams through
 // unchanged while bounded in-memory tails are inspected. A terminal UI keeps the
 // real file descriptors; only the account's read-only usage is checked after.
-func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []string, headless bool, logRun func(code int, elapsed time.Duration, err error)) (int, error) {
+func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []string, headless bool, logRun func(code int, elapsed time.Duration, err error)) (runResult, error) {
 	capture := headless || !a.terminal()
 	run := a.Execute
 	var outTail, errTail provider.Tail
@@ -53,8 +67,9 @@ func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []strin
 	start := time.Now()
 	code, err := provider.Launch(spec, args, a.Home, a.Env, false, run)
 	logRun(code, time.Since(start), err)
+	result := runResult{code: code, stdout: outTail.Bytes()}
 	if err != nil || !conf.Cooldown.Auto || informational(args) {
-		return code, err
+		return result, err
 	}
 	now := time.Now()
 	var hit limits.Hit
@@ -72,11 +87,11 @@ func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []strin
 		// by a signal. Other failures do: claude -p can exit 1 without
 		// printing the limit at all.
 		if !found && (code == 0 || code >= 128) {
-			return code, nil
+			return result, nil
 		}
 	}
-	a.autoCooldown(conf, spec, hit, found, start)
-	return code, nil
+	result.limit = a.autoCooldown(conf, spec, hit, found, start)
+	return result, nil
 }
 
 func informational(args []string) bool {
@@ -85,8 +100,9 @@ func informational(args []string) bool {
 
 // autoCooldown chooses the reset time: the CLI's own output, else the account's
 // usage reset, else the configured default. Without a hit from output, only a
-// fully used usage window creates a cooldown.
-func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hit, found bool, start time.Time) {
+// fully used usage window creates a cooldown. It returns the limit, or nil when
+// there was none.
+func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hit, found bool, start time.Time) *limitHit {
 	var until time.Time
 	source := hit.Source
 	kind := hit.Kind
@@ -106,7 +122,7 @@ func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hi
 		}
 		switch {
 		case !found && !full:
-			return
+			return nil
 		case !found:
 			kind = limits.UsageLimit
 		}
@@ -121,10 +137,14 @@ func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hi
 	if max := now.Add(state.MaxCooldown); until.After(max) {
 		until = max
 	}
+	limit := &limitHit{kind: kind}
 	if !until.After(now) {
-		return
+		return limit
 	}
 	until = until.Round(0).UTC()
+	if source != state.SourceDefault {
+		limit.reset = until
+	}
 	id := spec.ID()
 	set := false
 	err := state.Update(state.Path(a.Home, a.value("XDG_STATE_HOME")), func(s state.State, r state.Reasons) bool {
@@ -138,7 +158,7 @@ func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hi
 	})
 	if err != nil {
 		fmt.Fprintln(a.Err, "sb: "+id+" hit a limit but the cooldown could not be saved; use sb cooldown")
-		return
+		return limit
 	}
 	if set {
 		what := "its usage limit"
@@ -147,6 +167,7 @@ func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hi
 		}
 		fmt.Fprintf(a.Err, "sb: %s hit %s; cooldown until %s (from %s)\n", id, what, sydneyClock(until, now), source)
 	}
+	return limit
 }
 
 // blockingReset reports whether a known window is at or over threshold, and the

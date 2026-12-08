@@ -105,8 +105,8 @@ Later work only: sticky sessions, CC-Router-inspired quota controls. No proxy.
 
 When a launch hits a rate or usage limit, sb puts that account (only) on a local
 cooldown. `[cooldown]` TOML: `auto` (bool, default true) and `default` (positive
-duration up to 720h, default "1h"); unknown keys fail with exit 2. sb's exit
-status stays the child's. `--dry-run` never writes cooldown state.
+duration up to 720h, default "1h"); unknown keys fail with exit 2. A cooldown
+never changes a child's exit status. `--dry-run` never writes cooldown state.
 
 Captured launches are headless runs (`sb exec`, MCP `sb_exec`) and any launch
 whose stdout is not a terminal. Child stdout and stderr stream through unchanged
@@ -142,6 +142,52 @@ cooldown_source and cooldown_set_by; plain/human rows add a fifth column (`-`
 when none). `sb cooldown <account> [--duration D]` records set_by=manual and
 replaces any cooldown; `--clear` removes it (not combinable with --duration).
 
+## Mid-task handoff
+
+Applies only to `sb exec` (hence MCP `sb_exec`). A run that ends on a limit as
+defined above (recognized output, or a failed run with a fully used window) gets
+its automatic cooldown and the job continues on another account by launching that
+tool's headless argv with a briefing as the prompt. `[handoff]` TOML: `enabled`
+(default true), `max_handoffs` (>= 0, default 2, 0 disables), `codex_account_hop`
+(default false), `briefing_max_bytes` (1024..65536, default 8192); unknown keys
+and invalid values fail with exit 2.
+
+No handoff when: pinned by `--account`, SB_ACCOUNT or TOML pin (stderr says it is
+disabled for pinned runs); disabled; `[cooldown] auto = false`; the child was
+ended by a signal; or sb received SIGINT, SIGTERM, SIGHUP or SIGQUIT.
+
+Next account: first the failed account's family, then the other families in
+`config.Fallback` order, each ranked as in routing. Only signed-in, auto-eligible,
+not-cooled accounts that this job has not used. Never into agy from another
+family. Grok only with allow_metered_fallback or when selected for the job.
+Shared quota pool rules are unchanged. After any Codex account in the job hits a
+limit, no other Codex account is used unless `codex_account_hop`
+(https://github.com/openai/codex/issues/20884). That setting does not change
+routing of later commands.
+
+Briefing: plain text with the handoff number, previous account id, limit kind and
+known reset; the original task verbatim; in a git work tree, bounded
+`git status --porcelain=v1` and `git diff --stat` (3s each, no optional locks,
+fsmonitor, external diff or textconv; omitted on any failure) and an instruction
+to inspect `git diff` and not redo finished work; and at most the last 40
+non-empty lines of the previous run's stdout, ANSI and control characters removed.
+Quoted lines are prefixed `> ` so an echoed prompt is not detected as a new limit.
+At most briefing_max_bytes, except that the header and task are never cut. It is
+never written to disk, state or the decision log. Continuations get no stdin.
+
+Each handoff prints `sb: handoff N/MAX from -> to (kind[, resets TIME])` on
+stderr and appends its own decision (source rules, null metrics, no label, reason
+`handoff from <account>: <kind>`; when none is eligible, empty family/account and
+`; no eligible account`). Task fields are the original task, subject to
+redact_task. `sb feedback last` therefore targets the latest handoff record.
+
+Exit status is the last child's, also when no account is left or max_handoffs is
+reached (including agy's exit-0 timeout); stderr says why it stopped. A handoff
+target that cannot be started exits 1. `--dry-run` shows the first pick, notes on
+stderr that handoffs happen only at run time, and writes nothing beyond the usual
+decision log. MCP `sb_exec` adds a final content item: JSON `account` (ran last),
+`limit` (only if that run hit one) and `handoffs` [{from,to,kind}].
+
 ## Family and account selection update
 Rules/defaults prefer families, ignoring legacy profile suffixes. Bare claude/codex/agy
 are also accepted; cooldowns and pins require full tool/profile. Preferred family
@@ -166,8 +212,9 @@ minimum still rank above unknown usage. Exhausted accounts with remaining quota
 prefer most headroom. Fully used accounts prefer the soonest known binding reset,
 missing resets last. Ties prefer work before personal. Harvest reasons use
 "expiring soon: resets HH:MM ZONE, N% left"; most-headroom reasons use
-"most headroom: N% left". Only fall back to another family if none is signed in
-outside cooldown. No usable account exits 3.
+"most headroom: N% left". Routing only falls back to another family if none is
+signed in outside cooldown (handoff adds the Codex rule below). No usable account
+exits 3.
 
 --account / SB_ACCOUNT / TOML pin are hard pins in that precedence: bypass Jev
 and usage selection, fail exit 3 if unavailable. Explicit family commands only
@@ -215,6 +262,7 @@ explicit_family is always present: true for sb claude/codex/agy, false for run/c
 old records unmarshal as false. Explicit family launches use source="rules".
 No argv, keys, environment, tokens, raw HTTP/Keychain, candidates or usage rows.
 Explicit launches have an empty task (null when redacted) and hash empty task bytes.
+Handoff records are described under Mid-task handoff.
 Failed selection attempts have empty family/account and no implicit label.
 Successful dry-run/classify JSON includes id only when the log append succeeded.
 

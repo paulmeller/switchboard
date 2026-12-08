@@ -93,7 +93,25 @@ type Cooldown struct {
 	Default string `toml:"default"`
 }
 
+// Handoff configures continuing a limited headless job on another account.
+type Handoff struct {
+	Enabled     bool `toml:"enabled"`
+	MaxHandoffs int  `toml:"max_handoffs"`
+	// CodexAccountHop allows a job limited on one Codex account to continue on
+	// another. Off by default: https://github.com/openai/codex/issues/20884
+	CodexAccountHop  bool `toml:"codex_account_hop"`
+	BriefingMaxBytes int  `toml:"briefing_max_bytes"`
+}
+
+// Bounds for briefing_max_bytes: room for the header, and well under the
+// operating system's limit for one argument.
+const (
+	minBriefingBytes = 1024
+	maxBriefingBytes = 65536
+)
+
 type Config struct {
+	Handoff               Handoff             `toml:"handoff"`
 	Cooldown              Cooldown            `toml:"cooldown"`
 	Rex                   Rex                 `toml:"rex"`
 	Log                   Log                 `toml:"log"`
@@ -217,7 +235,7 @@ func (c Config) ParseAccount(s string) (provider.Account, error) {
 }
 
 func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config, error) {
-	c := Config{Cooldown: Cooldown{Auto: true, Default: "1h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", AccountFloor: 0.5, DifficultyFloor: 0.5}
+	c := Config{Handoff: Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", AccountFloor: 0.5, DifficultyFloor: 0.5}
 	b, e := os.ReadFile(path)
 	if e == nil {
 		if toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c) != nil {
@@ -283,6 +301,12 @@ func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config
 	}
 	if d, err := time.ParseDuration(c.Cooldown.Default); err != nil || d <= 0 || d > state.MaxCooldown {
 		return c, errors.New("cooldown default must be a positive duration of at most 720h")
+	}
+	if c.Handoff.MaxHandoffs < 0 {
+		return c, errors.New("handoff max_handoffs must be 0 or more")
+	}
+	if n := c.Handoff.BriefingMaxBytes; n < minBriefingBytes || n > maxBriefingBytes {
+		return c, errors.New("handoff briefing_max_bytes must be 1024..65536")
 	}
 	if c.Log.MaxBytes <= 0 {
 		return c, errors.New("log max_bytes must be positive")

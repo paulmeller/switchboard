@@ -232,6 +232,8 @@ apart; mutating calls are never retried.
      `command = "sb"`, `args = ["mcp"]` to your MCP config).
 5. **Cooldowns:** cooled accounts are skipped by automatic selection. `sb` sets
    them itself when a launch hits a limit (below).
+6. **Handoff:** a headless job that hits a limit continues on the next account
+   (see [Mid-task handoff](#mid-task-handoff)).
 
 ## Automatic cooldowns
 
@@ -291,6 +293,86 @@ sb cooldown codex/work --clear            # remove it (--dry-run previews)
 
 CLI wording changes between releases; an unrecognised message simply means no
 automatic cooldown from output.
+
+## Mid-task handoff
+
+If the account running `sb exec` (or MCP `sb_exec`) hits a rate or usage limit,
+`sb` sets the cooldown as above and continues the job on the next account:
+
+```
+sb: claude/work hit its usage limit; cooldown until 15:00 AEDT (from claude output)
+sb: handoff 1/2 claude/work -> claude/personal (usage_limit, resets 15:00 AEDT)
+```
+
+It is the same genuine CLI in headless mode, with no proxy and no stored
+credentials. The next account's prompt is a briefing:
+
+- that this is a continuation: which account stopped, why, its reset if known,
+  and the handoff number;
+- your original task, verbatim;
+- `git status --porcelain=v1` and `git diff --stat` of the current directory (if
+  it is a git repository), with an instruction to inspect `git diff` first and
+  not redo finished work;
+- the last 40 lines of the previous run's stdout, without ANSI escapes.
+
+**Which account is next**
+
+1. Another account in the same family, ranked as usual.
+2. Otherwise another family, in the usual fallback order.
+
+Signed-out, cooled and already-used accounts are skipped. The routing rules still
+hold: Antigravity is never reached from another family; in a shared
+`quota_pool` only the first member is ever picked, and if it is exhausted no
+other member replaces it; metered `grok` needs `allow_metered_fallback = true`
+or to have been selected for the job.
+
+**Codex accounts:** in [openai/codex#20884](https://github.com/openai/codex/issues/20884)
+an OpenAI maintainer wrote "You should not be using multiple accounts to
+circumvent the rate limits of your subscription plan." So after a Codex limit,
+`sb` does not hand the job to another Codex account (directly or later in the
+chain); it moves to another family, such as Claude. `codex_account_hop = true`
+allows it. Codex limits still set cooldowns either way. This setting covers
+handoff only: a **new** `sb` command routes as usual and may pick your other
+Codex account while the first is cooling down.
+
+**No handoff** for pinned runs (`--account`, `SB_ACCOUNT`, TOML `pin`; `sb` says
+so), for interactive launches (`sb "<task>"`, `sb claude`, ...), when `sb` is
+interrupted or the CLI is killed by a signal, or with `[cooldown] auto = false`.
+`--dry-run` shows only the first pick.
+
+**Exit status** is always that of the last CLI that ran, including when no
+account is left or `max_handoffs` is reached (stderr says which). Exit `3` still
+means nothing could be launched.
+
+```toml
+[handoff]
+enabled = true
+max_handoffs = 2          # per job; 0 disables
+codex_account_hop = false
+briefing_max_bytes = 8192 # 1024..65536
+```
+
+**Things to know**
+
+- The briefing, including the previous output and changed file names, goes to
+  the next account's provider, which may be a **different company**. Set
+  `enabled = false` if that is not acceptable.
+- `sb` never writes the briefing or output to disk. It is a command-line argument
+  of the next CLI, so local process listings can see it, and that CLI may keep it
+  in its own session history.
+- Output from every run streams to the same stdout, one after another.
+- `codex exec` prints its progress to stderr, so a briefing after a Codex limit
+  may quote little output; the git state is the main record there.
+- Piped stdin goes to the first run only.
+- `briefing_max_bytes` never cuts your task. If the task alone is bigger, the git
+  and output sections are left out.
+- The decision log gets one record per handoff
+  (`handoff from claude/work: usage_limit`).
+
+The "hand off, don't restart" briefing follows
+[mustikon/cli-relay](https://github.com/mustikon/cli-relay) (Apache-2.0).
+[gabi200/crossagent](https://github.com/gabi200/crossagent) explores similar
+rerouting ideas; no code was taken from either.
 
 ## Decision Log & Calibration
 
