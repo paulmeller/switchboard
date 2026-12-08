@@ -327,7 +327,7 @@ other member replaces it; metered `grok` needs `allow_metered_fallback = true`
 or to have been selected for the job.
 
 **Codex accounts:** in [openai/codex#20884](https://github.com/openai/codex/issues/20884)
-an OpenAI maintainer wrote "You should not be using multiple accounts to
+an OpenAI staff member wrote "You should not be using multiple accounts to
 circumvent the rate limits of your subscription plan." So after a Codex limit,
 `sb` does not hand the job to another Codex account (directly or later in the
 chain); it moves to another family, such as Claude. `codex_account_hop = true`
