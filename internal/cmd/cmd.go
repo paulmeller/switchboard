@@ -20,6 +20,7 @@ import (
 	"switchboard/internal/provider"
 	"switchboard/internal/state"
 	"switchboard/internal/usage"
+	sbguide "switchboard/skills/sb"
 
 	"github.com/alecthomas/kong"
 )
@@ -48,10 +49,13 @@ type CLI struct {
 	Status             struct{} `cmd:"" help:"Check launch account login states, not credits."`
 	Doctor             struct{} `cmd:"" help:"Check local prerequisites without changing them."`
 	Usage              struct{} `cmd:"" help:"Read safe live usage; unknown values remain null."`
-	Schema             struct{} `cmd:"" help:"Describe actual commands and output contracts."`
-	ACP                struct{} `cmd:"" help:"Run an ACP agent over stdio."`
-	MCP                struct{} `cmd:"" help:"Run a stdio MCP server exposing switchboard tools for grokbot and other agents."`
-	Classify           struct {
+	Help               struct {
+		Agent bool `help:"Print the agent guide."`
+	} `cmd:"" help:"Show top-level help or the agent guide."`
+	Schema   struct{} `cmd:"" help:"Describe actual commands and output contracts."`
+	ACP      struct{} `cmd:"" help:"Run an ACP agent over stdio."`
+	MCP      struct{} `cmd:"" help:"Run a stdio MCP server exposing switchboard tools for grokbot and other agents."`
+	Classify struct {
 		Task string `arg:"" help:"Task to classify without launching."`
 	} `cmd:"" help:"Calibrate routing; may send task text to Jev."`
 	Feedback struct {
@@ -130,7 +134,7 @@ func (a *App) fail(code int, msg string) int {
 }
 
 func normalize(args []string) []string {
-	known := map[string]bool{"feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
+	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" {
@@ -230,6 +234,16 @@ parsedVersion:
 		return a.fail(2, "a command or task is required; use sb --help")
 	}
 	name := base[0]
+	if name == "help" {
+		if c.Help.Agent {
+			if _, err := io.WriteString(a.Out, sbguide.Guide); err != nil {
+				return a.fail(1, "cannot write output")
+			}
+			return 0
+		}
+		_, _ = p.Parse([]string{"--help"})
+		return 0
+	}
 	background := context.Background()
 	if name == "schema" {
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
