@@ -49,7 +49,11 @@ type CLI struct {
 	Status             struct{} `cmd:"" help:"Check launch account login states, not credits."`
 	Doctor             struct{} `cmd:"" help:"Check local prerequisites without changing them."`
 	Usage              struct{} `cmd:"" help:"Read safe live usage; unknown values remain null."`
-	Help               struct {
+	Pick               struct {
+		Family      string  `arg:"" help:"Family: claude, codex, agy or grok."`
+		MinHeadroom float64 `help:"Minimum known headroom percentage (0..100)."`
+	} `cmd:"" help:"Print the next eligible account without writing state."`
+	Help struct {
 		Agent bool `help:"Print the agent guide."`
 	} `cmd:"" help:"Show top-level help or the agent guide."`
 	Schema   struct{} `cmd:"" help:"Describe actual commands and output contracts."`
@@ -134,7 +138,7 @@ func (a *App) fail(code int, msg string) int {
 }
 
 func normalize(args []string) []string {
-	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
+	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" {
@@ -274,6 +278,9 @@ parsedVersion:
 			}
 		}
 		return a.localReport(c, name)
+	}
+	if name == "pick" {
+		return a.pickAccount(c)
 	}
 	if name == "usage" {
 		// Like registry(), but the cache TTL is needed too.

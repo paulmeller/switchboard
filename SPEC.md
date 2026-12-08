@@ -361,3 +361,10 @@ Unknown notifications are ignored. `--dry-run` is rejected with exit 2.
 The spike has no tool calls, diffs, plans, permission requests, client filesystem
 or terminal capabilities, session/load, authentication, modes, or MCP server
 passthrough. CLI output may arrive late or in one chunk.
+
+## Read-only account pick
+
+`sb pick <claude|codex|agy|grok> [--min-headroom N] [--json]` uses routing
+selection without pins or writes. N is 0..100; unknown usage is eligible only
+at zero. Plain output is the account ID; JSON includes family, account, reason,
+headroom_pct, weekly_used_pct and five_hour_used_pct. No eligible account exits 3.

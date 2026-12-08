@@ -486,3 +486,11 @@ See [SPEC.md](SPEC.md) for the full technical contract and safety invariants.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+### Read-only account selection
+
+`sb pick claude` prints the next eligible account, such as `claude/personal`.
+`sb pick codex --min-headroom 20 --json` returns the selection and normalized
+usage in JSON. The minimum is 0–100; unknown usage is eligible only at 0.
+Selection follows routing eligibility and ranking, ignores all pins, and writes
+no state. Exit codes are 0 for a pick, 2 for invalid input, and 3 if none is eligible.

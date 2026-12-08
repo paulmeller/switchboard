@@ -99,3 +99,8 @@ Exit codes:
 After a launch, sb returns the last child's status, including after a limit hit
 with no handoff target. A child can itself return 2 or 3; inspect stderr and
 context to distinguish that from sb's own errors.
+
+`sb pick <claude|codex|agy|grok> [--min-headroom N] [--json]` selects
+read-only using routing eligibility and ranking, ignoring pins. N is 0–100;
+unknown usage is eligible only at 0. Exit 0 selects, 2 is invalid input, and 3
+means no eligible account.
