@@ -99,3 +99,17 @@ done
 		t.Fatal(err)
 	}
 }
+
+func TestUsageBurnFromFakeHistory(t *testing.T) {
+	r := newLimitRig(t, "", nil...)
+	now := time.Now().UTC().Truncate(time.Second)
+	historyPath := filepath.Join(r.home, ".local", "state", "switchboard", "usage-last-good.json")
+	history := usage.History{}
+	used := 10.
+	history.Add([]usage.Row{{Tool: "codex", Profile: "work", WeeklyUsedPct: &used, CheckedAt: now.Add(-30 * time.Minute).Format(time.RFC3339)}}, now)
+	history.Save(historyPath)
+	r.app.UsageSource = headroomSource{}
+	if r.run("usage") != 0 || !strings.Contains(r.out.String(), "burn=+140.0%/h\tstop=") {
+		t.Fatal(r.out.String(), r.diag.String())
+	}
+}
