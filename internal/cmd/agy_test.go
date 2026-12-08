@@ -138,7 +138,7 @@ func TestAgyImplicitDefault(t *testing.T) {
 	out.Reset()
 	a.Run([]string{"usage", "--json"})
 	var report usage.Report
-	if json.Unmarshal(out.Bytes(), &report) != nil || len(report.Accounts) != 7 || report.Accounts[4].Profile != "personal" || *report.Accounts[4].Account != "Antigravity" {
+	if json.Unmarshal(out.Bytes(), &report) != nil || len(report.Accounts) != 6 || report.Accounts[4].Profile != "personal" || *report.Accounts[4].Account != "Antigravity" {
 		t.Fatal("implicit usage row", out.String())
 	}
 }
@@ -191,7 +191,7 @@ func TestAgyConfiguredAccounts(t *testing.T) {
 	out.Reset()
 	a.Run([]string{"usage", "--json"})
 	var report usage.Report
-	if json.Unmarshal(out.Bytes(), &report) != nil || len(report.Accounts) != 8 || *report.Accounts[4].Account != "Antigravity (work)" || *report.Accounts[5].Account != "Antigravity (second)" {
+	if json.Unmarshal(out.Bytes(), &report) != nil || len(report.Accounts) != 7 || *report.Accounts[4].Account != "Antigravity (work)" || *report.Accounts[5].Account != "Antigravity (second)" {
 		t.Fatal("configured usage rows", out.String())
 	}
 	// cooldown and feedback accept configured ids only.

@@ -243,12 +243,12 @@ func TestClaudeLiveEligibility(t *testing.T) {
 		return []byte(`{"loggedIn":true}`), nil
 	}))
 	s.Registry = provider.NewRegistry([]provider.Spec{{Account: provider.Account{Tool: "claude", Profile: "token"}, TokenEnv: "FAKE_TOKEN"}})
-	for _, profile := range []string{"plain", "token"} {
+	for _, profile := range []string{"token"} {
 		if d, err := s.Read(context.Background(), "claude", profile); err != nil || d.Weekly != nil || d.Notice == "" {
 			t.Fatal("login only", profile)
 		}
 	}
-	if !reflect.DeepEqual(ops, []Operation{ClaudeLogin, ClaudeLogin}) {
+	if !reflect.DeepEqual(ops, []Operation{ClaudeLogin}) {
 		t.Fatal("/usage without isolated config dir", ops)
 	}
 	if (Sources{"claude": s}).Timeout("claude") != 15*time.Second {

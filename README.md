@@ -144,8 +144,9 @@ quota_pool = "shared-pool-id"
   handles locally (no model turn); `sb` sends no other text, never passes
   `--bare`, and runs it from `/` so no project settings or hooks load. Defaults
   use `~/.local/share/claude-usage/{work,personal}` as the config directory; a
-  missing directory is reported, not created. `claude/plain` stays login-only,
-  as do `token_env`-only entries other than `work`/`personal`.
+  missing directory is reported, not created. There is no implicit `claude/plain`; every Claude account is a named profile.
+  `token_env`-only entries other than `work`/`personal` stay login-only,
+  as other entries without an isolated directory.
   - Reported: weekly (all models) and 5-hour (`Current session`) usage and
     resets; the Fable weekly window is in `extra.fable_weekly_used_pct` /
     `extra.fable_weekly_resets_at`, other models in `extra.weekly_by_model`.

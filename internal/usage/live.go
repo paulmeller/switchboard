@@ -276,10 +276,7 @@ type Claude struct {
 func (Claude) Timeout(string) time.Duration { return ClaudeTimeout }
 
 func (s Claude) Read(ctx context.Context, _, profile string) (Data, error) {
-	dir := filepath.Join(s.Home, ".claude")
-	if profile != "plain" {
-		dir = filepath.Join(s.Home, ".local", "share", "claude-usage", profile)
-	}
+	dir := filepath.Join(s.Home, ".local", "share", "claude-usage", profile)
 	spec := s.Registry.Spec(provider.Account{Tool: "claude", Profile: profile})
 	if spec.ConfigDir != "" {
 		dir = provider.ClaudeDir(spec, s.Home)
@@ -295,8 +292,6 @@ func (s Claude) Read(ctx context.Context, _, profile string) (Data, error) {
 	notice := "quota unavailable; set config_dir for live Claude /usage"
 	var failure error
 	switch {
-	case profile == "plain":
-		notice = "login-only source; quota not reported"
 	case spec.ConfigDir != "" || profile == "work" || profile == "personal":
 		d, err := s.live(ctx, profile, dir, env)
 		if err == nil {

@@ -37,7 +37,7 @@ type Report struct {
 }
 
 // Rows lists the report rows: configured Claude/Codex/Antigravity accounts
-// (plus built-in defaults), Grok, and plain Claude.
+// (plus built-in defaults), and Grok.
 func Rows(reg provider.Registry) []Row {
 	rows := []Row{}
 	defaultPlans := map[string]string{
@@ -68,7 +68,6 @@ func Rows(reg provider.Registry) []Row {
 		}
 		add(spec.Tool, spec.Profile, plan, spec)
 	}
-	add("claude", "plain", "", provider.Spec{})
 	return rows
 }
 
