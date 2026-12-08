@@ -373,3 +373,9 @@ Account `default_args` contains at most 16 nonempty strings of at most 256
 bytes, without NUL or newlines. Defaults precede launch arguments; user flags
 with the same name override them, and Codex `-c`/`--config` match by key before
 `=`. Informational calls omit defaults.
+
+Usage keeps up to 24 hours and 288 normalized samples per account, spaced at
+least one minute apart. Binding-window burn uses samples in the current cycle
+within the last hour, at least five minutes apart. The stop estimate is null
+when it would fall after reset; JSON exposes burn_pct_per_hour, burn_window and
+reaches_stop_at, and text adds burn and stop after domain.

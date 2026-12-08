@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"path/filepath"
 	"time"
 
 	"switchboard/internal/state"
@@ -31,6 +32,7 @@ func Cached(ctx context.Context, source usage.Source, path string, rows []usage.
 		}
 	}
 	out := []usage.Row{}
+	live := []usage.Row{}
 	for _, r := range rows {
 		var old *cachedRow
 		for i := range entries {
@@ -60,6 +62,7 @@ func Cached(ctx context.Context, source usage.Source, path string, rows []usage.
 		}
 		out = append(out, fetched)
 		if code == 0 {
+			live = append(live, fetched)
 			e := cachedRow{r.Tool, r.Profile, now, fetched.WeeklyUsedPct, fetched.WeeklyResetsAt, fetched.FiveHourUsedPct, fetched.FiveHourResetsAt}
 			if old != nil {
 				*old = e
@@ -70,6 +73,10 @@ func Cached(ctx context.Context, source usage.Source, path string, rows []usage.
 	}
 	if write {
 		_ = state.SaveJSON(path, entries)
+		historyPath := filepath.Join(filepath.Dir(path), "usage-last-good.json")
+		history := usage.LoadHistory(historyPath)
+		history.Add(live, now)
+		history.Save(historyPath)
 	}
 	return out
 }

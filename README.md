@@ -499,3 +499,8 @@ Account entries can set `default_args = ["-c", "model_reasoning_effort=high"]`.
 Defaults precede launch arguments. A user flag overrides a default with the same
 name, including `--flag=value`; for Codex `-c` and `--config`, the key before
 `=` determines whether the flags match. Informational calls skip defaults.
+
+Usage rows append `burn=` (percentage points per hour for the binding window)
+and `stop=` (Sydney time at the configured exhaustion threshold). History is
+bounded to 24 hours and requires at least five minutes of samples in the last
+hour and the same reset cycle. An estimate after the window reset is `n/a`.

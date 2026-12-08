@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/usage"
 )
@@ -12,7 +13,7 @@ import (
 func TestLastGoodPersistsAndDryRunIsReadOnly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "last-good.json")
 	pct := 16.0
-	rows := []usage.Row{{Tool: "codex", Profile: "work", WeeklyUsedPct: &pct, CheckedAt: "2026-01-01T00:00:00Z"}}
+	rows := []usage.Row{{Tool: "codex", Profile: "work", WeeklyUsedPct: &pct, CheckedAt: time.Now().UTC().Format(time.RFC3339)}}
 	restoreLastGood(rows, path, true)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("dry run wrote cache")
