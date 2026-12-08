@@ -151,3 +151,11 @@ briefing_max_bytes = 8192 # 1024..65536; the original task is never cut
 # server = "https://rex.example.test"
 # state = "~/.local/state/switchboard/rex-sessions.json"
 # log_root = "~/rex-logs"
+
+# Per-account launch defaults (user flags of the same name take precedence):
+# [[tool_accounts]]
+# id = "codex/work"
+# default_args = ["-c", "model_reasoning_effort=high"]
+# Up to 16 nonempty strings, each at most 256 bytes, without NUL/newlines.
+# Inserted before launch arguments; matching user flags override defaults.
+# Codex -c/--config matches by key before =. Probes and help/version omit defaults.

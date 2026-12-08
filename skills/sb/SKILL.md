@@ -60,14 +60,16 @@ Plain status rows contain tool, profile, login, diagnostic, cooldown and
 `error`, `cooldown_until`, `cooldown_kind`, `cooldown_source`, and `cooldown_set_by`.
 
 Usage table columns are Tool, Account, Used this week, Used 5h, Status, Last read,
-Domain and Note. Percentages are used; unknown values show `-`. A stale last-good
+Burn/h, Stop at, Domain and Note. Percentages are used; unknown values show `-`. A stale last-good
 reading retains its values and shows its time in Last read. Status is available,
 exhausted, cooldown or unavailable; cooldown takes precedence over exhaustion,
 stale readings, and errors. Plain rows retain `weekly=used:<pct>`,
-`five_hour=used:<pct>` and `domain=<domain>` labels (or `null`), with
+`five_hour=used:<pct>` and `domain=<domain>` labels (or `null`), followed by
+`burn=` and `stop=`, with
 `five_hour=none (Ultra)` for no 5-hour window. JSON `accounts[]` includes
 `weekly_used_pct`, `five_hour_used_pct`, `weekly_resets_at`,
-`five_hour_resets_at`, `login_ok`, `error`, `source`, and `extra`. Null means
+`five_hour_resets_at`, `burn_pct_per_hour`, `burn_window`, `reaches_stop_at`,
+`login_ok`, `error`, `source`, and `extra`. Null means
 unknown, not zero. Sources include read-only live usage and cached snapshots;
 unavailable data stays null. Grok CLI can't report plan usage headlessly.
 
@@ -105,3 +107,17 @@ Exit codes:
 After a launch, sb returns the last child's status, including after a limit hit
 with no handoff target. A child can itself return 2 or 3; inspect stderr and
 context to distinguish that from sb's own errors.
+
+`sb pick <claude|codex|agy|grok> [--min-headroom N] [--json]` selects
+read-only using routing eligibility and ranking, ignoring pins. N is 0–100;
+unknown usage is eligible only at 0. Exit 0 selects, 2 is invalid input, and 3
+means no eligible account.
+
+Account `default_args` precede launch arguments; user flags with the same name
+(including `--flag=value`) override defaults. Codex `-c` and `--config` match
+by the key before `=`. Help, version, status, usage and login probes skip defaults. The array accepts at
+most 16 nonempty strings, each at most 256 bytes, without NUL or newlines.
+
+Usage `burn=` is the binding window's percentage points per hour; `stop=` is
+its estimated Sydney time at the exhaustion threshold. Insufficient history or
+an estimate after reset gives `n/a`; Grok has no burn estimate.

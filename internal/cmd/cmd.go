@@ -51,7 +51,11 @@ type CLI struct {
 	Status             struct{} `cmd:"" help:"Check launch account login states, not credits."`
 	Doctor             struct{} `cmd:"" help:"Check local prerequisites without changing them."`
 	Usage              struct{} `cmd:"" help:"Read safe live usage; unknown values remain null."`
-	Help               struct {
+	Pick               struct {
+		Family      string  `arg:"" help:"Family: claude, codex, agy or grok."`
+		MinHeadroom float64 `help:"Minimum known headroom percentage (0..100)."`
+	} `cmd:"" help:"Print the next eligible account without writing state."`
+	Help struct {
 		Agent bool `help:"Print the agent guide."`
 	} `cmd:"" help:"Show top-level help or the agent guide."`
 	Schema   struct{} `cmd:"" help:"Describe actual commands and output contracts."`
@@ -136,7 +140,7 @@ func (a *App) fail(code int, msg string) int {
 }
 
 func normalize(args []string) []string {
-	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
+	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" {
@@ -250,7 +254,7 @@ parsedVersion:
 	if name == "schema" {
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
-			"entry_keys": map[string]string{"tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
+			"burn": "binding-window percentage points per hour over the current cycle, with at least five minutes of samples in the last hour; stop is null if after reset", "entry_keys": map[string]string{"burn_pct_per_hour": "number|null", "burn_window": "weekly|five_hour|null", "reaches_stop_at": "RFC3339 Australia/Sydney|null", "tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
 		}, "cooldown_contract": cooldownContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "acp" {
@@ -276,6 +280,9 @@ parsedVersion:
 			}
 		}
 		return a.localReport(c, name)
+	}
+	if name == "pick" {
+		return a.pickAccount(c)
 	}
 	if name == "usage" {
 		// Like registry(), but the cache TTL is needed too.
@@ -303,12 +310,16 @@ parsedVersion:
 			}
 		}
 		restoreLastGood(r.Accounts, filepath.Join(filepath.Dir(state.Path(a.Home, a.value("XDG_STATE_HOME"))), "usage-last-good.json"), c.DryRun)
+		history := usage.LoadHistory(filepath.Join(filepath.Dir(state.Path(a.Home, a.value("XDG_STATE_HOME"))), "usage-last-good.json"))
+		if c.DryRun {
+			history.Add(r.Accounts, now)
+		}
 		cooldowns, err := state.Load(state.Path(a.Home, a.value("XDG_STATE_HOME")))
 		if err != nil {
 			return a.fail(2, err.Error())
 		}
 		lines := []string{"Usage (read-only sources; login is not a credit claim)"}
-		table := [][]string{{"Tool", "Account", "Used this week", "Used 5h", "Status", "Last read", "Domain", "Note"}}
+		table := [][]string{{"Tool", "Account", "Used this week", "Used 5h", "Status", "Last read", "Burn/h", "Stop at", "Domain", "Note"}}
 		for i := range r.Accounts {
 			v := &r.Accounts[i]
 			status := "available"
@@ -339,6 +350,21 @@ parsedVersion:
 					status += "; last read " + sydneyClock(at, now)
 				}
 			}
+			rate, window, stop := history.Burn(*v, now, conf.UsageExhaustedPct)
+			v.BurnPctPerHour, v.BurnWindow = rate, window
+			burnText, stopText := "n/a", "n/a"
+			if rate != nil {
+				burnText = fmt.Sprintf("%+.1f%%/h", *rate)
+			}
+			if stop != nil {
+				t := sydneyRFC3339(*stop)
+				v.ReachesStopAt = &t
+				if !stop.After(now) {
+					stopText = "now"
+				} else {
+					stopText = sydneyClock(*stop, now)
+				}
+			}
 			five := usedPercent(v.FiveHourUsedPct)
 			if v.Extra["five_hour_window"] == "none" {
 				five = "none (Ultra)"
@@ -356,8 +382,8 @@ parsedVersion:
 			if v.EmailDomain != nil {
 				domain = *v.EmailDomain
 			}
-			table = append(table, []string{v.Tool, v.Profile, weekCell, fiveCell, humanStatus, lastRead, domain, note})
-			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s\tdomain=%s", v.Tool, v.Profile, usedPercent(v.WeeklyUsedPct), five, status, domainText(v.EmailDomain)))
+			table = append(table, []string{v.Tool, v.Profile, weekCell, fiveCell, humanStatus, lastRead, burnText, stopText, domain, note})
+			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s\tdomain=%s\tburn=%s\tstop=%s", v.Tool, v.Profile, usedPercent(v.WeeklyUsedPct), five, status, domainText(v.EmailDomain), burnText, stopText))
 		}
 		if !c.JSON && !c.Plain {
 			lines = append(lines[:1], alignedTable(table)...)

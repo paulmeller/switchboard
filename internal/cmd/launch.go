@@ -165,6 +165,9 @@ func (a *App) liveUsage(c CLI, conf config.Config) usage.Sources {
 }
 
 func (a *App) launchAndLog(c CLI, conf config.Config, d decision.Decision, spec provider.Spec, args []string, headless bool) (runResult, error) {
+	if !informational(args) {
+		args = withDefaultArgs(spec, args)
+	}
 	return a.launchWatched(conf, spec, args, headless, func(code int, duration time.Duration, err error) {
 		elapsed := duration.Milliseconds()
 		if err != nil {

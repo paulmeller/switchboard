@@ -138,13 +138,14 @@ type Config struct {
 
 // ToolAccount declares a launch account or overlays a built-in Claude/Codex account.
 type ToolAccount struct {
-	ID        string `toml:"id"`
-	Label     string `toml:"label"`
-	Plan      string `toml:"plan"`
-	Home      string `toml:"home"`
-	QuotaPool string `toml:"quota_pool"`
-	ConfigDir string `toml:"config_dir"`
-	TokenEnv  string `toml:"token_env"`
+	ID          string   `toml:"id"`
+	Label       string   `toml:"label"`
+	Plan        string   `toml:"plan"`
+	Home        string   `toml:"home"`
+	QuotaPool   string   `toml:"quota_pool"`
+	ConfigDir   string   `toml:"config_dir"`
+	TokenEnv    string   `toml:"token_env"`
+	DefaultArgs []string `toml:"default_args"`
 }
 
 var (
@@ -166,8 +167,19 @@ func Registry(accounts []ToolAccount) (provider.Registry, error) {
 			return nil, errors.New("duplicate tool_accounts id " + a.ID())
 		}
 		seen[a.ID()] = true
+		if len(t.DefaultArgs) > 16 {
+			return nil, errors.New("tool_accounts default_args allows at most 16 entries")
+		}
+		for _, arg := range t.DefaultArgs {
+			if len(arg) == 0 || len(arg) > 256 || strings.ContainsAny(arg, "\x00\r\n") {
+				return nil, errors.New("invalid tool_accounts default_args entry")
+			}
+		}
 		label := strings.TrimSpace(t.Label)
-		if label == "" || label != t.Label || len(label) > 64 || strings.ContainsAny(label, "@\r\n\t") {
+		if label == "" && (tool == "claude" || tool == "codex") && (profile == "work" || profile == "personal") {
+			label = t.ID
+		}
+		if label == "" || (t.Label != "" && label != t.Label) || len(label) > 64 || strings.ContainsAny(label, "@\r\n\t") {
 			return nil, errors.New("tool_accounts " + a.ID() + " label must be non-empty, at most 64 characters, and not an email")
 		}
 		plan := strings.TrimSpace(t.Plan)
@@ -209,7 +221,40 @@ func Registry(accounts []ToolAccount) (provider.Registry, error) {
 		if t.QuotaPool != "" && !poolID.MatchString(t.QuotaPool) {
 			return nil, errors.New("tool_accounts " + a.ID() + " quota_pool must be a simple id")
 		}
-		specs = append(specs, provider.Spec{Account: a, Label: label, Plan: plan, Home: t.Home, QuotaPool: t.QuotaPool, ConfigDir: t.ConfigDir, TokenEnv: t.TokenEnv})
+		specs = append(specs, provider.Spec{Account: a, Label: label, Plan: plan, Home: t.Home, QuotaPool: t.QuotaPool, ConfigDir: t.ConfigDir, TokenEnv: t.TokenEnv, DefaultArgs: t.DefaultArgs})
+	}
+	// Defaults-only built-in entries overlay the ordinary built-in registry.
+	for _, tool := range []string{"claude", "codex"} {
+		onlyOverlays, found := true, false
+		for _, t := range accounts {
+			if strings.HasPrefix(t.ID, tool+"/") {
+				found = true
+				if t.Label != "" || t.Plan != "" || t.Home != "" || t.ConfigDir != "" || t.TokenEnv != "" || (t.ID != tool+"/work" && t.ID != tool+"/personal") {
+					onlyOverlays = false
+				}
+			}
+		}
+		if found && onlyOverlays {
+			ordered := []provider.Spec{}
+			for _, profile := range []string{"work", "personal"} {
+				a := provider.Account{Tool: tool, Profile: profile}
+				entry := provider.Spec{Account: a}
+				for _, spec := range specs {
+					if spec.Account == a {
+						entry = spec
+						break
+					}
+				}
+				ordered = append(ordered, entry)
+			}
+			rest := []provider.Spec{}
+			for _, spec := range specs {
+				if spec.Tool != tool {
+					rest = append(rest, spec)
+				}
+			}
+			specs = append(rest, ordered...)
+		}
 	}
 	return provider.NewRegistry(specs), nil
 }

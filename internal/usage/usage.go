@@ -32,6 +32,9 @@ type Row struct {
 	CheckedAt        string         `json:"checked_at"`
 	CooldownUntil    *string        `json:"cooldown_until"`
 	Stale            bool           `json:"stale"`
+	BurnPctPerHour   *float64       `json:"burn_pct_per_hour"`
+	BurnWindow       *string        `json:"burn_window"`
+	ReachesStopAt    *string        `json:"reaches_stop_at"`
 	LastGoodAt       *string        `json:"last_good_at"`
 }
 type Report struct {

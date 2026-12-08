@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -34,5 +36,12 @@ func TestHelpDoesNotRoute(t *testing.T) {
 	a.Out = &expected
 	if code := a.Run([]string{"--help"}); code != 0 || out.String() != expected.String() {
 		t.Fatal("help differs from --help")
+	}
+}
+
+func TestEmbeddedGuideMatchesFile(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "skills", "sb", "SKILL.md"))
+	if err != nil || string(b) != sbguide.Guide {
+		t.Fatal("embedded guide differs from SKILL.md", err)
 	}
 }

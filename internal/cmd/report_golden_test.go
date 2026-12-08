@@ -28,11 +28,11 @@ func (reportSource) Read(ctx context.Context, tool, profile string) (usage.Data,
 }
 
 func reportRig(t *testing.T) *limitRig {
-	r := newLimitRig(t, "")
+	r := newLimitRig(t, "usage_exhausted_pct = 100")
 	r.app.UsageSource = reportSource{}
 	n := 39.0
 	path := filepath.Join(filepath.Dir(r.statePath()), "usage-last-good.json")
-	if err := state.SaveJSON(path, map[string]lastGood{"codex/work": {Five: &n, At: "2026-01-01T00:00:00Z"}}); err != nil {
+	if err := state.SaveJSON(path, usage.History{"codex/work": {{Five: &n, At: "2026-01-01T00:00:00Z"}}}); err != nil {
 		t.Fatal(err)
 	}
 	until := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -114,7 +114,7 @@ func TestReportHumanTables(t *testing.T) {
 		headers  []string
 		contains []string
 	}{
-		{"usage", []string{"Tool", "Account", "Used this week", "Used 5h", "Status", "Last read", "Domain", "Note"}, []string{"96%", "10.56%", "none (Ultra)", "cooldown until", "unavailable", "no verified safe source", "39%", "Thu 1 Jan"}},
+		{"usage", []string{"Tool", "Account", "Used this week", "Used 5h", "Status", "Last read", "Burn/h", "Stop at", "Domain", "Note"}, []string{"96%", "10.56%", "none (Ultra)", "cooldown until", "unavailable", "no verified safe source", "39%", "Thu 1 Jan"}},
 		{"status", []string{"Tool", "Account", "Login", "Cooldown", "Domain", "Note"}, []string{"signed-in", "until", "-"}},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
@@ -153,6 +153,9 @@ func TestReportHumanTables(t *testing.T) {
 			}
 			if tc.command == "usage" {
 				if err := state.Save(r.statePath(), map[string]time.Time{}); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(r.cfg, []byte("usage_exhausted_pct = 95\n[classifier]\nprovider = 'off'\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				if r.run("usage") != 0 || !strings.Contains(r.out.String(), "exhausted") {

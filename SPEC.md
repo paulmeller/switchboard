@@ -15,7 +15,7 @@ Launchers default to `work` when no profile is given, consume `work`/`personal` 
 * Tests must inspect child argv/env using fake binaries/executor; only variable names or booleans in proof.
 
 ## Status and diagnostics
-Default usage and status text uses aligned human tables; scripts use stable `--json` fields or `--plain` tab-separated labelled rows. Table spacing and wording may change.
+Default usage and status text uses aligned human tables; scripts use stable `--json` fields or `--plain` tab-separated labelled rows. Table spacing and wording may change. Usage columns are Tool, Account, Used this week, Used 5h, Status, Last read, Burn/h, Stop at, Domain and Note. Plain usage rows append `burn=` and `stop=` after `domain=`.
 `sb status [--json|--plain]` (see Automatic cooldowns for its cooldown fields): the four Claude/Codex launch accounts plus every configured (or implicit) Antigravity account, login state from genuine `claude auth status --json` and `codex login status`, using each mapped environment. Antigravity status runs no subprocess: `agy` must be on PATH and login is the existence (stat only, never opened) of `<account HOME>/.gemini/antigravity-cli/antigravity-oauth-token`; a present marker can still be an expired sign-in. Bounded timeouts. Never run inference to discover login, and never relay raw command output/errors. Logged-in is NOT a remaining-credit claim.
 `sb doctor`: binary PATH presence (claude, codex, agy; grok by the lookup above, for every Grok account), env/Keychain presence only, Codex dirs and Antigravity account HOME dirs, actionable fixes. No automatic installation, login, config writes, or secret printing.
 
@@ -362,3 +362,24 @@ Unknown notifications are ignored. `--dry-run` is rejected with exit 2.
 The spike has no tool calls, diffs, plans, permission requests, client filesystem
 or terminal capabilities, session/load, authentication, modes, or MCP server
 passthrough. CLI output may arrive late or in one chunk.
+
+## Read-only account pick
+
+`sb pick <claude|codex|agy|grok> [--min-headroom N] [--json]` uses routing
+selection without pins or writes. N is 0..100; unknown usage is eligible only
+at zero. Plain output is the account ID; JSON includes family, account, reason,
+headroom_pct, weekly_used_pct and five_hour_used_pct. No eligible account exits 3.
+
+Account `default_args` contains at most 16 nonempty strings of at most 256
+bytes, without NUL or newlines. Defaults precede launch arguments; user flags
+with the same name override them, and Codex `-c`/`--config` match by key before
+`=`. Informational calls and status, usage and login probes omit defaults.
+
+Usage keeps up to 24 hours and 288 normalized samples per account, spaced at
+least one minute apart. Binding-window burn uses samples in the current cycle
+within the last hour, at least five minutes apart. The stop estimate is null
+when it would fall after reset; JSON exposes burn_pct_per_hour, burn_window and
+reaches_stop_at, and the table and plain output show burn and stop as described above. Insufficient history, unsupported Grok
+usage, nonpositive burn, or an estimate after reset yields `n/a` where applicable.
+Pick ignores all pins, writes no state and exits 2 for invalid input or 3 when no
+account is eligible.

@@ -207,6 +207,21 @@ quota_pool = "shared-pool-id"
   automatic selection only ever considers the first configured member, so `sb`
   never hops to another pooled account for extra capacity.
 
+### Per-account default flags
+
+Account entries can set `default_args = ["-c", "model_reasoning_effort=high"]`.
+Defaults precede launch arguments. A user flag overrides a default with the same
+name, including `--flag=value`; for Codex `-c` and `--config`, the key before
+`=` determines whether the flags match. Informational calls and status, usage and login probes skip defaults. Each account
+accepts at most 16 nonempty strings, each at most 256 bytes, without NUL or
+newlines.
+
+```toml
+[[tool_accounts]]
+id = "codex/work"
+default_args = ["-c", "model_reasoning_effort=high"]
+```
+
 ## `sb rex`: one Rex session per repo
 
 Each repo gets exactly one Rex session named by its lowercase slug; every job is
@@ -291,18 +306,35 @@ apart; mutating calls are never retried.
   must use `--json` for stable fields or `--plain` for stable tab-separated rows;
   do not parse the aligned table, whose spacing and wording may change.
 - Usage columns are Tool, Account, Used this week, Used 5h, Status, Last read,
-  Domain and Note. Percentages are **used**, not left; unknown values show `-`.
+  Burn/h, Stop at, Domain and Note. Percentages are **used**, not left; unknown values show `-`.
   Status is available, exhausted, cooldown or unavailable. Stale last-good values
   retain their status and show their read time; cooldown takes precedence over
   exhaustion, stale readings and source errors.
 - Status columns are Tool, Account, Login, Cooldown, Domain and Note. Login does
   not imply usable credits.
 - Plain usage rows retain `weekly=used:<pct>`, `five_hour=used:<pct>` and
-  `domain=<domain>` labels (`null` when unknown), or `five_hour=none (Ultra)`.
+  `domain=<domain>` labels (`null` when unknown), followed by `burn=` and
+  `stop=`, or `five_hour=none (Ultra)`.
   Plain status rows include the diagnostic, cooldown and `domain=` labels.
 - Exhausted accounts are excluded from automatic selection; pins still work.
 - Each launch prints `sb: using <account>` on stderr.
 - A headless run that fails on a limit before any stdout sets a cooldown and retries the original prompt on the next eligible account. Pins never hop, and `codex_account_hop=false` still blocks other Codex accounts.
+
+- Burn/h and plain `burn=` show percentage points per hour for the binding window
+  and Stop at and plain `stop=` show Sydney time at the configured exhaustion threshold.
+  JSON exposes `burn_pct_per_hour`, `burn_window`, and `reaches_stop_at` (null
+  when unknown). History is
+  bounded to 24 hours and requires at least five minutes of samples in the last
+  hour and the same reset cycle. Insufficient data, unsupported Grok usage, zero
+  burn, or an estimate after the window reset gives `n/a` where applicable.
+
+### Picking an account without launching (`sb pick`)
+
+`sb pick claude` prints the next eligible account, such as `claude/personal`.
+`sb pick codex --min-headroom 20 --json` returns the selection and normalized
+usage in JSON. The minimum is 0–100; unknown usage is eligible only at 0.
+Selection follows routing eligibility and ranking, ignores all pins, and writes
+no state. Exit codes are 0 for a pick, 2 for invalid input, and 3 if none is eligible.
 
 ## Automatic cooldowns
 

@@ -122,7 +122,7 @@ func TestUsageTextShowsNoFiveHourLimit(t *testing.T) {
 	if code := a.Run([]string{"--plain", "usage"}); code != 0 {
 		t.Fatal(code, diag.String())
 	}
-	if !strings.Contains(out.String(), "claude\twork\tweekly=used:57%\tfive_hour=none (Ultra)\tavailable\tdomain=null\n") {
+	if !strings.Contains(out.String(), "claude\twork\tweekly=used:57%\tfive_hour=none (Ultra)\tavailable\tdomain=null\tburn=n/a\tstop=n/a\n") {
 		t.Fatal(out.String())
 	}
 	out.Reset()

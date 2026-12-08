@@ -6,6 +6,7 @@
 tool=${SB_ACTIVE_ACCOUNT%/*}
 name=$tool-${SB_ACTIVE_ACCOUNT#*/}
 printf '%s\n' "$SB_ACTIVE_ACCOUNT" >>"$FAKE_RECORD/runs"
+printf '%s\n' "$@" >"$FAKE_RECORD/$name.argv"
 printf '%s' "$1" >"$FAKE_RECORD/$name.flag"
 printf '%s' "$2" >"$FAKE_RECORD/$name.prompt"
 if [ -n "$FAKE_CONSUME_STDIN" ]; then

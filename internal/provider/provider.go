@@ -65,7 +65,8 @@ type Spec struct {
 	// ConfigDir selects an isolated Claude sign-in directory; ~/ expands at use time.
 	ConfigDir string
 	// TokenEnv names an environment variable supplying a Claude OAuth token.
-	TokenEnv string
+	TokenEnv    string
+	DefaultArgs []string
 }
 
 // DefaultAgy is the implicit Antigravity account when none is configured.
