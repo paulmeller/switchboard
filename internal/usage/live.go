@@ -23,6 +23,7 @@ const (
 	ClaudeLogin
 	GrokUsage
 	AgyUsage
+	ClaudeUsage
 )
 
 type Runner interface {
@@ -43,6 +44,9 @@ func (Commands) Read(ctx context.Context, op Operation, env []string) ([]byte, e
 	case AgyUsage:
 		// Print-mode slash-command expansion of the built-in /usage; never free text.
 		name, args = "agy", []string{"--output-format", "json", "--print", "/usage"}
+	case ClaudeUsage:
+		// Built-in /usage handled locally by the CLI; never free text, never --bare.
+		name, args = "claude", []string{"-p", "/usage", "--output-format", "json"}
 	default:
 		return nil, errors.New("unsupported operation")
 	}
@@ -50,6 +54,10 @@ func (Commands) Read(ctx context.Context, op Operation, env []string) ([]byte, e
 	cmd.Env = env
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 100 * time.Millisecond
+	if op == ClaudeUsage {
+		// Print mode skips the trust prompt, so never load a project's hooks or settings.
+		cmd.Dir = "/"
+	}
 	if op != CodexLimits {
 		var out bounded
 		cmd.Stdout = &out
@@ -249,7 +257,13 @@ type Claude struct {
 	Home        string
 	Env         []string
 	SnapshotDir string
+	// CacheDir and CacheTTL cache live /usage results; ReadOnly never writes.
+	CacheDir string
+	CacheTTL time.Duration
+	ReadOnly bool
 }
+
+func (Claude) Timeout(string) time.Duration { return ClaudeTimeout }
 
 func (s Claude) Read(ctx context.Context, _, profile string) (Data, error) {
 	dir := filepath.Join(s.Home, ".claude")
@@ -268,30 +282,41 @@ func (s Claude) Read(ctx context.Context, _, profile string) (Data, error) {
 		}
 	}
 	env := mappedEnv(s.Env, "CLAUDE_CONFIG_DIR", dir, spec.TokenEnv)
-	raw, err := s.Runner.Read(ctx, ClaudeLogin, env)
-	if err != nil {
-		if hasSnap {
-			return snapshotData(snap), nil
+	notice := "quota unavailable; set config_dir for live Claude /usage"
+	var failure error
+	switch {
+	case profile == "plain":
+		notice = "login-only source; quota not reported"
+	case spec.ConfigDir != "" || profile == "work" || profile == "personal":
+		d, err := s.live(ctx, profile, dir, env)
+		if err == nil {
+			return d, nil
 		}
-		return Data{}, err
+		failure, notice = err, err.Error()
 	}
-	loggedIn, err := claudeLogin(raw)
-	if err != nil {
-		if hasSnap {
-			return snapshotData(snap), nil
+	fallback := func(login *bool) Data {
+		d := snapshotData(snap)
+		if login != nil && *login {
+			d.LoginOK = login
 		}
-		return Data{}, err
+		if failure != nil {
+			d.Notice = failure.Error() + "; using statusline snapshot"
+		}
+		return d
+	}
+	var loggedIn *bool
+	raw, err := s.Runner.Read(ctx, ClaudeLogin, env)
+	if err == nil {
+		loggedIn, err = claudeLogin(raw)
 	}
 	if hasSnap {
-		d := snapshotData(snap)
-		if *loggedIn {
-			d.LoginOK = loggedIn
-		}
-		return d, nil
+		return fallback(loggedIn), nil
 	}
-	notice := "quota unavailable; no safe noninteractive Claude usage source (only interactive /usage)"
-	if profile == "plain" {
-		notice = "login-only source; quota not reported"
+	if err != nil {
+		if failure != nil {
+			return Data{}, failure
+		}
+		return Data{}, err
 	}
 	return Data{ObservedAt: time.Now(), LoginOK: loggedIn, Source: "live claude auth status (isolated config)", Notice: notice}, nil
 }
@@ -421,8 +446,14 @@ func lookupEnvValue(env []string, key string) string {
 	return ""
 }
 
-func Live(home string, env []string, reg provider.Registry) Sources {
+// Options are the caller's cache policy for Live sources.
+type Options struct {
+	ClaudeCacheTTL time.Duration
+	ReadOnly       bool // dry runs: never write cache state
+}
+
+func Live(home string, env []string, reg provider.Registry, opts Options) Sources {
 	runner := Commands{}
 	snapDir := SnapshotDir(home, lookupEnvValue(env, "XDG_STATE_HOME"))
-	return Sources{"codex": Codex{runner, home, env, reg}, "claude": Claude{Registry: reg, Runner: runner, Home: home, Env: env, SnapshotDir: snapDir}, "grok": Grok{Runner: runner, Env: env, Home: home, Registry: reg}, "agy": Agy{runner, home, env, reg}}
+	return Sources{"codex": Codex{runner, home, env, reg}, "claude": Claude{Registry: reg, Runner: runner, Home: home, Env: env, SnapshotDir: snapDir, CacheDir: filepath.Dir(snapDir), CacheTTL: opts.ClaudeCacheTTL, ReadOnly: opts.ReadOnly}, "grok": Grok{Runner: runner, Env: env, Home: home, Registry: reg}, "agy": Agy{runner, home, env, reg}}
 }

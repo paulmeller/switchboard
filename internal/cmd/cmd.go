@@ -211,8 +211,8 @@ parsedVersion:
 	background := context.Background()
 	if name == "schema" {
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
-			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts + 1 (claude/plain)", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; agy rows use 20s in both", "checked_at": "RFC3339 Australia/Sydney",
-			"entry_keys": map[string]string{"tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude login, Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
+			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts + 1 (claude/plain)", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
+			"entry_keys": map[string]string{"tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only; claude/plain login only), Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
 		}, "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "mcp" {
@@ -234,13 +234,15 @@ parsedVersion:
 		return a.localReport(c, name)
 	}
 	if name == "usage" {
-		reg, err := a.registry(c)
+		// Like registry(), but the cache TTL is needed too.
+		conf, err := config.Load(a.configPath(c), "", "")
+		reg := conf.Registry
 		if err != nil {
 			return a.fail(2, err.Error())
 		}
 		source := a.UsageSource
 		if source == nil {
-			source = usage.Live(a.Home, a.Env, reg)
+			source = a.liveUsage(c, conf)
 		}
 		r, code := usage.Collect(background, source, reg, 5*time.Second, time.Now())
 		lines := []string{"Usage (read-only sources; login is not a credit claim)"}
@@ -249,7 +251,11 @@ parsedVersion:
 			if v.Error != nil {
 				status = *v.Error
 			}
-			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s", v.Tool, v.Profile, percent(v.WeeklyUsedPct), percent(v.FiveHourUsedPct), status))
+			five := percent(v.FiveHourUsedPct)
+			if v.Extra["five_hour_window"] == "none" {
+				five = "none (Ultra)"
+			}
+			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s", v.Tool, v.Profile, percent(v.WeeklyUsedPct), five, status))
 		}
 		if e := a.emit(c, r, lines); e != 0 {
 			return e

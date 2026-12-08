@@ -112,10 +112,15 @@ func (a *App) selectionUsage(ctx context.Context, c CLI, conf config.Config, sta
 	}
 	src := a.UsageSource
 	if src == nil {
-		src = usage.Live(a.Home, a.Env, conf.Registry)
+		src = a.liveUsage(c, conf)
 	}
 	ttl, _ := time.ParseDuration(conf.UsageCacheTTL)
 	return picker.Cached(ctx, src, filepath.Join(filepath.Dir(statePath), "usage-cache.json"), needed, ttl, 2*time.Second, now, !c.DryRun)
+}
+
+func (a *App) liveUsage(c CLI, conf config.Config) usage.Sources {
+	ttl, _ := time.ParseDuration(conf.ClaudeUsageCacheTTL) // validated by config.Load
+	return usage.Live(a.Home, a.Env, conf.Registry, usage.Options{ClaudeCacheTTL: ttl, ReadOnly: c.DryRun})
 }
 
 func (a *App) launchAndLog(c CLI, conf config.Config, d decision.Decision, spec provider.Spec, args []string) int {

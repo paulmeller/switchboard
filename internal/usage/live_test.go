@@ -137,6 +137,7 @@ case "$*" in
  read -r done
  ;;
  'auth status --json') echo '{"loggedIn":true}';;
+ '-p /usage --output-format json') [ "$PWD" = / ] || exit 8; echo '{}';;
  'usage --json') echo '{}';;
  *) exit 9;;
 esac
@@ -147,7 +148,7 @@ esac
 		}
 	}
 	t.Setenv("PATH", dir)
-	for _, op := range []Operation{CodexLimits, ClaudeLogin, GrokUsage} {
+	for _, op := range []Operation{CodexLimits, ClaudeLogin, ClaudeUsage, GrokUsage} {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		_, err := (Commands{}).Read(ctx, op, []string{"PATH=" + dir})
 		cancel()
@@ -208,6 +209,9 @@ func TestLiveCollectionTimeoutAndPartial(t *testing.T) {
 func TestClaudeSignedOutTransport(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
+	if err := os.MkdirAll(filepath.Join(dir, ".local", "share", "claude-usage", "work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		output string
 		exit   string
@@ -233,7 +237,7 @@ func TestClaudeSignedOutTransport(t *testing.T) {
 			if code != 0 || row.LoginOK == nil || *row.LoginOK || row.Source == nil || row.Error == nil || *row.Error != "login-only source; quota not reported" {
 				t.Fatal("signed-out plain login must be a successful source read")
 			}
-			if report.Accounts[0].Error == nil || *report.Accounts[0].Error != "quota unavailable; no safe noninteractive Claude usage source (only interactive /usage)" {
+			if report.Accounts[0].Error == nil || *report.Accounts[0].Error != "Claude /usage unavailable; quota not reported" {
 				t.Fatal("profile quota limitation")
 			}
 		} else if code != 1 || row.LoginOK != nil || row.Source != nil {
@@ -266,11 +270,14 @@ func TestCodexExtraResetSydneyDST(t *testing.T) {
 
 func TestClaudeConfiguredUsageEnv(t *testing.T) {
 	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, "profile"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	reg := provider.NewRegistry([]provider.Spec{{Account: provider.Account{Tool: "claude", Profile: "work"}, ConfigDir: "~/profile"}})
-	called := false
+	called := []Operation{}
 	runner := readFunc(func(_ context.Context, op Operation, env []string) ([]byte, error) {
-		called = true
-		if op != ClaudeLogin {
+		called = append(called, op)
+		if op != ClaudeLogin && op != ClaudeUsage {
 			t.Fatal("unexpected usage operation")
 		}
 		found := false
@@ -290,7 +297,7 @@ func TestClaudeConfiguredUsageEnv(t *testing.T) {
 		return []byte(`{"loggedIn":true,"ignored":"private diagnostic"}`), nil
 	})
 	data, err := (Claude{Registry: reg, Runner: runner, Home: home, Env: []string{"CLAUDE_OAUTH_TOKEN_1=fixture"}}).Read(context.Background(), "claude", "work")
-	if err != nil || !called || data.LoginOK == nil || !*data.LoginOK || data.Weekly != nil || data.Five != nil || data.Notice != "quota unavailable; no safe noninteractive Claude usage source (only interactive /usage)" {
+	if err != nil || !reflect.DeepEqual(called, []Operation{ClaudeUsage, ClaudeLogin}) || data.LoginOK == nil || !*data.LoginOK || data.Weekly != nil || data.Five != nil || data.Notice != "Claude /usage unavailable; quota not reported" {
 		t.Fatal("configured usage result")
 	}
 }
@@ -311,7 +318,7 @@ func TestClaudeStatuslineSnapshot(t *testing.T) {
 		return []byte(`{"loggedIn":false}`), nil
 	})
 	got, err := (Claude{Registry: provider.NewRegistry(nil), Runner: runner, Home: home, SnapshotDir: snapDir}).Read(context.Background(), "claude", "work")
-	if err != nil || got.Source != "claude statusline snapshot" || *got.Weekly != 41.2 || *got.Five != 23.5 || got.Notice != "" {
+	if err != nil || got.Source != "claude statusline snapshot" || *got.Weekly != 41.2 || *got.Five != 23.5 || got.Notice != "Claude /usage unavailable; config directory missing; using statusline snapshot" {
 		t.Fatalf("expected statusline snapshot merge, got %+v err=%v", got, err)
 	}
 }
