@@ -235,12 +235,25 @@ func Registry(accounts []ToolAccount) (provider.Registry, error) {
 			}
 		}
 		if found && onlyOverlays {
+			ordered := []provider.Spec{}
 			for _, profile := range []string{"work", "personal"} {
-				id := tool + "/" + profile
-				if !seen[id] {
-					specs = append(specs, provider.Spec{Account: provider.Account{Tool: tool, Profile: profile}})
+				a := provider.Account{Tool: tool, Profile: profile}
+				entry := provider.Spec{Account: a}
+				for _, spec := range specs {
+					if spec.Account == a {
+						entry = spec
+						break
+					}
+				}
+				ordered = append(ordered, entry)
+			}
+			rest := []provider.Spec{}
+			for _, spec := range specs {
+				if spec.Tool != tool {
+					rest = append(rest, spec)
 				}
 			}
+			specs = append(rest, ordered...)
 		}
 	}
 	return provider.NewRegistry(specs), nil
