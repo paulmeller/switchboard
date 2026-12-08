@@ -494,3 +494,8 @@ MIT — see [LICENSE](LICENSE).
 usage in JSON. The minimum is 0–100; unknown usage is eligible only at 0.
 Selection follows routing eligibility and ranking, ignores all pins, and writes
 no state. Exit codes are 0 for a pick, 2 for invalid input, and 3 if none is eligible.
+
+Account entries can set `default_args = ["-c", "model_reasoning_effort=high"]`.
+Defaults precede launch arguments. A user flag overrides a default with the same
+name, including `--flag=value`; for Codex `-c` and `--config`, the key before
+`=` determines whether the flags match. Informational calls skip defaults.

@@ -368,3 +368,8 @@ passthrough. CLI output may arrive late or in one chunk.
 selection without pins or writes. N is 0..100; unknown usage is eligible only
 at zero. Plain output is the account ID; JSON includes family, account, reason,
 headroom_pct, weekly_used_pct and five_hour_used_pct. No eligible account exits 3.
+
+Account `default_args` contains at most 16 nonempty strings of at most 256
+bytes, without NUL or newlines. Defaults precede launch arguments; user flags
+with the same name override them, and Codex `-c`/`--config` match by key before
+`=`. Informational calls omit defaults.

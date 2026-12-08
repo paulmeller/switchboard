@@ -104,3 +104,7 @@ context to distinguish that from sb's own errors.
 read-only using routing eligibility and ranking, ignoring pins. N is 0–100;
 unknown usage is eligible only at 0. Exit 0 selects, 2 is invalid input, and 3
 means no eligible account.
+
+Account `default_args` precede launch arguments; user flags with the same name
+(including `--flag=value`) override defaults. Codex `-c` and `--config` match
+by the key before `=`. Help and version calls skip defaults.
