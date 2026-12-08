@@ -134,7 +134,9 @@ func (a *App) nextAccount(ctx context.Context, c CLI, conf config.Config, famili
 			continue
 		}
 		rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
-		pick, _, _ := picker.Pick(conf.Registry, []string{family}, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now)
+		// The Codex primary rule is for new runs. A handoff has its own: the
+		// families passed in omit Codex once this job has hit a Codex limit.
+		pick, _, _ := picker.Pick(conf.Registry, []string{family}, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, true)
 		if pick.Valid() {
 			return pick, nil
 		}
@@ -147,7 +149,7 @@ func handoffContract() map[string]any {
 		"applies_to":    "sb exec and MCP sb_exec, unpinned, when a run ends on a detected rate or usage limit (needs [cooldown] auto); never on --dry-run",
 		"config":        map[string]any{"enabled": true, "max_handoffs": 2, "codex_account_hop": false, "briefing_max_bytes": 8192},
 		"order":         []string{"other eligible accounts in the same family, usual ranking", "other families in the usual fallback order; never into agy; grok only if selected or allow_metered_fallback"},
-		"codex":         "after a Codex limit no other Codex account is used unless codex_account_hop",
+		"codex":         "after a Codex limit no other Codex account is used unless codex_account_hop; the same key gates new-run routing (classification_contract.candidates)",
 		"exit_status":   "the last child's, including when no account is left or max_handoffs is reached; 3 stays 'nothing could be launched'",
 		"stderr":        "sb: handoff <n>/<max> <from> -> <to> (<kind>[, resets <time>])",
 		"briefing":      "in memory and the next child's argv only; never written by sb",

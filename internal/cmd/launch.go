@@ -81,9 +81,9 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 			}
 		}
 		rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
-		pick, reason, _ = picker.Pick(reg, []string{family}, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now)
+		pick, reason, _ = picker.Pick(reg, []string{family}, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
 		if !pick.Valid() {
-			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns")
+			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+codexNote(conf, statuses, s, now))
 		}
 	}
 	d := decision.Decision{Record: decision.Record{Family: family, Account: pick.ID()}, ExplicitFamily: true, Source: "rules", Reason: reason}
@@ -103,6 +103,20 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		return a.fail(1, err.Error())
 	}
 	return run.code
+}
+
+// codexNote explains an exit 3 that happened although a Codex account is signed
+// in outside cooldown: only the new-run Codex primary rule withholds those.
+func codexNote(conf config.Config, statuses []provider.Status, s state.State, now time.Time) string {
+	if conf.Handoff.CodexAccountHop {
+		return ""
+	}
+	for _, st := range statuses {
+		if st.Tool == "codex" && st.LoginOK != nil && *st.LoginOK && s.Eligible(st.Account, now) {
+			return " (Codex primary " + conf.Registry.CodexPrimary().ID() + " is limited and [handoff] codex_account_hop is off; pin with --account to use a Codex account)"
+		}
+	}
+	return ""
 }
 
 func (a *App) selectionUsage(ctx context.Context, c CLI, conf config.Config, statuses []provider.Status, s state.State, statePath string, now time.Time) []usage.Row {

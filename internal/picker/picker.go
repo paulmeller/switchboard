@@ -25,7 +25,8 @@ type Candidate struct {
 	Headroom    *float64 `json:"headroom"`
 	Chosen      bool     `json:"chosen"`
 	QuotaPool   *string  `json:"quota_pool,omitempty"`
-	// Skipped explains exclusion from automatic selection by quota-pool rules.
+	// Skipped explains exclusion from automatic selection by the quota-pool or
+	// Codex primary rules.
 	Skipped *string `json:"skipped,omitempty"`
 	account provider.Account
 	reset   time.Time
@@ -39,7 +40,46 @@ const (
 	skipPoolExhausted = "shared quota pool exhausted"
 )
 
-func Pick(reg provider.Registry, order []string, statuses []provider.Status, cooldown state.State, rows []usage.Row, cap, minHeadroom, windowHours float64, now time.Time) (provider.Account, string, []Candidate) {
+// Codex primary: unless hopping is allowed, a limited primary takes the whole
+// family out of automatic selection (https://github.com/openai/codex/issues/20884).
+const (
+	skipCodexSibling   = "Codex primary limited; other Codex accounts not used (codex_account_hop off)"
+	skipCodexExhausted = "Codex primary exhausted (codex_account_hop off)"
+)
+
+// holdCodex marks every Codex account that must not stand in for a primary that
+// is signed out, of unknown login, cooling down or exhausted.
+func holdCodex(reg provider.Registry, candidates []Candidate) {
+	primary := reg.CodexPrimary()
+	limited := false
+	for _, c := range candidates {
+		if c.account == primary {
+			limited = c.Login == nil || !*c.Login || c.Cooldown || c.Exhausted
+		}
+	}
+	if !limited {
+		return
+	}
+	for i := range candidates {
+		c := &candidates[i]
+		if c.account.Tool != "codex" {
+			continue
+		}
+		skip := skipCodexSibling
+		if c.account == primary {
+			// A cooldown or sign-out already shows in its own fields.
+			if !c.Exhausted {
+				continue
+			}
+			skip = skipCodexExhausted
+		}
+		c.Skipped = &skip
+	}
+}
+
+// Pick returns the best account of the first family in order that has one.
+// codexHop lets another Codex account stand in for a limited primary.
+func Pick(reg provider.Registry, order []string, statuses []provider.Status, cooldown state.State, rows []usage.Row, cap, minHeadroom, windowHours float64, now time.Time, codexHop bool) (provider.Account, string, []Candidate) {
 	candidates := []Candidate{}
 	for _, spec := range reg {
 		a := spec.Account
@@ -86,6 +126,9 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 			c.Skipped = &skip
 		}
 		candidates = append(candidates, c)
+	}
+	if !codexHop {
+		holdCodex(reg, candidates)
 	}
 	harvest := func(c Candidate) bool {
 		return c.Headroom != nil && *c.Headroom > 0 && !c.Exhausted && *c.Headroom >= minHeadroom &&

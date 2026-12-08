@@ -9,7 +9,7 @@ Use Kong, `cmd/sb` and `internal/`, colocated tests, gofumpt/goimports. Data to 
 ## Launcher behavior
 Launchers default to `work` when no profile is given, consume `work`/`personal` if present, forward all remaining argv unchanged, resolve the real executable on PATH, then exec.
 * `sb claude [work|personal] [-- args]`: work CLAUDE_OAUTH_TOKEN_1 or personal CLAUDE_OAUTH_TOKEN_2 maps to CLAUDE_CODE_OAUTH_TOKEN; ANTHROPIC_API_KEY must be absent. Missing token fails without printing it. Other env/argv preserved. On macOS ~/.zshrc exports these env vars from Keychain services claude-oauth-work / claude-oauth-personal; doctor may check presence but never output a value. No new direct secret extraction.
-* `sb codex [work|personal] [-- args]`: CODEX_HOME is ~/.codex or ~/.codex-personal, mkdir -p if needed, then run codex as a child. Never inspect auth files. Note existing codex-as currently omits mkdir; this requested improvement is intentional. Explicit family commands balance within that family using status, cooldowns and usage, without a classifier or family fallback. Only an explicit --account tool/profile flag (validated to match the family) or positional work/personal selector pins and bypasses status/usage/cooldown checks. SB_ACCOUNT and TOML pin apply only to task routing.
+* `sb codex [work|personal] [-- args]`: CODEX_HOME is ~/.codex or ~/.codex-personal, mkdir -p if needed, then run codex as a child. Never inspect auth files. Note existing codex-as currently omits mkdir; this requested improvement is intentional. Explicit family commands balance within that family using status, cooldowns and usage, without a classifier or family fallback (Codex also follows the Codex primary rule). Only an explicit --account tool/profile flag (validated to match the family) or positional work/personal selector pins and bypasses status/usage/cooldown checks. SB_ACCOUNT and TOML pin apply only to task routing.
 * `sb agy [<profile>] [-- args]` (Antigravity): every Antigravity account execs the genuine `agy` found on PATH. Accounts come from config `[[tool_accounts]]` entries (`id = "agy/<profile>"`, required safe `label`, optional `home`, optional `quota_pool`); with none configured there is one implicit `agy/personal` (label "Antigravity", no home, no pool). No Antigravity account is hard-coded beyond that default. An account without `home` leaves the process environment and HOME unchanged. An account with `home` mirrors the isolated-profile launcher: HOME = that directory (absolute, or `~/` relative to the process home), AGY_REAL_HOME = original HOME unless already set, XDG_CONFIG_HOME/XDG_DATA_HOME/XDG_CACHE_HOME/XDG_STATE_HOME under it (`.config`, `.local/share`, `.cache`, `.local/state`), umask 077 at exec. sb never creates, reads or copies profile/credential files. A positional configured profile or `--account agy/<profile>` pins exactly as for claude/codex; `sb agy` alone balances the auto-eligible accounts (see shared quota pools). Routed tasks launch `agy --prompt-interactive "<task>"`.
 * Shared quota pools: accounts with the same non-empty `quota_pool` share one allowance. Automatic selection (unpinned `sb agy`, routed tasks) considers only the pool representative, the first configured member; other members are used only when pinned. A representative at or over `usage_exhausted_pct` on any known window is excluded rather than replaced by another member, so selection falls through to other accounts/families, or exits 3 for `sb agy` with no other auto-eligible account. Different pools and unpooled accounts are independent. Unknown usage keeps a representative eligible.
 * Tests must inspect child argv/env using fake binaries/executor; only variable names or booleans in proof.
@@ -162,8 +162,10 @@ not-cooled accounts that this job has not used. Never into agy from another
 family. Grok only with allow_metered_fallback or when selected for the job.
 Shared quota pool rules are unchanged. After any Codex account in the job hits a
 limit, no other Codex account is used unless `codex_account_hop`
-(https://github.com/openai/codex/issues/20884). That setting does not change
-routing of later commands.
+(https://github.com/openai/codex/issues/20884). The same setting gates new runs
+(Codex primary, under Family and account selection). The primary rule is not
+applied when choosing a handoff target: a job with no Codex limit of its own that
+hands off into Codex ranks its accounts as if the setting were on.
 
 Briefing: plain text with the handoff number, previous account id, limit kind and
 known reset; the original task verbatim; in a git work tree, bounded
@@ -194,6 +196,18 @@ are also accepted; cooldowns and pins require full tool/profile. Preferred famil
 first, remaining families Claude then Codex. Jev returns a family and account_floor
 is its probability floor; difficulty confidence never blocks a passing family.
 
+Codex primary (new runs): the first configured Codex account is the primary.
+Unless `[handoff] codex_account_hop` is true (default false;
+https://github.com/openai/codex/issues/20884), automatic selection of a new run
+(task routing, classify, dry-run, exec, explicit `sb codex`) uses no Codex
+account while the primary is signed out, of unknown login, in cooldown or has a
+known window >= usage_exhausted_pct, including when the primary is the only Codex
+account. Another account never replaces it: routing falls through to the next
+family in the usual order, or exits 3. A primary with unknown usage is not
+limited. While it is not limited, all Codex accounts rank as below. Pins are
+unaffected. A handoff's choice of next account does not apply this rule (see
+Mid-task handoff).
+
 Within each family use status-probe login (never usage login) and local cooldowns.
 Exclude unknown/signed-out login and cooldown. Binding used is max(known weekly,
 five-hour); headroom is 100 minus binding used. The binding window has higher
@@ -213,8 +227,8 @@ prefer most headroom. Fully used accounts prefer the soonest known binding reset
 missing resets last. Ties prefer work before personal. Harvest reasons use
 "expiring soon: resets HH:MM ZONE, N% left"; most-headroom reasons use
 "most headroom: N% left". Routing only falls back to another family if none is
-signed in outside cooldown (handoff adds the Codex rule below). No usable account
-exits 3.
+signed in outside cooldown, apart from the quota pool and Codex primary rules
+(handoff has the Codex rule under Mid-task handoff). No usable account exits 3.
 
 --account / SB_ACCOUNT / TOML pin are hard pins in that precedence: bypass Jev
 and usage selection, fail exit 3 if unavailable. Explicit family commands only
@@ -231,7 +245,7 @@ Usage stays isolated with 6 + N_agy rows and five seconds per row. Claude rows u
 Classify/dry-run include family/source/probability/confidence, final tool/profile,
 account reason, why and existing difficulty/raw Jev metrics. candidates includes
 account ID, status login, cooldown, numeric windows/resets, exhausted, headroom,
-chosen, and for pooled accounts quota_pool plus skipped (pool member or pool exhausted). Reset reasons use Australia/Sydney named zones. Rules metrics null;
+chosen, for pooled accounts quota_pool, and skipped when a rule excludes an account (pool member, pool exhausted, held for a limited Codex primary, or exhausted Codex primary). Reset reasons use Australia/Sydney named zones. Rules metrics null;
 valid losing Jev numbers retained. README documents source limitations.
 
 

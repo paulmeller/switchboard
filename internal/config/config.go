@@ -97,8 +97,9 @@ type Cooldown struct {
 type Handoff struct {
 	Enabled     bool `toml:"enabled"`
 	MaxHandoffs int  `toml:"max_handoffs"`
-	// CodexAccountHop allows a job limited on one Codex account to continue on
-	// another. Off by default: https://github.com/openai/codex/issues/20884
+	// CodexAccountHop allows another Codex account to stand in for a limited
+	// one, both when routing a new run and when handing off a running job.
+	// Off by default: https://github.com/openai/codex/issues/20884
 	CodexAccountHop  bool `toml:"codex_account_hop"`
 	BriefingMaxBytes int  `toml:"briefing_max_bytes"`
 }

@@ -117,7 +117,8 @@ func TestDryCooldownAndFallback(t *testing.T) {
 	}
 	var v map[string]any
 	json.Unmarshal(out.Bytes(), &v)
-	if v["tool"] != "codex" || v["profile"] != "personal" {
+	// codex/personal does not stand in for the cooled primary.
+	if v["tool"] != "claude" || v["profile"] != "work" {
 		t.Fatal("wrong fallback")
 	}
 }

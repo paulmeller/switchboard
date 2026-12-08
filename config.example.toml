@@ -135,8 +135,13 @@ default = "1h"
 enabled = true
 max_handoffs = 2          # per job; 0 disables
 # OpenAI have asked people not to use multiple accounts to get around Codex rate
-# limits (https://github.com/openai/codex/issues/20884), so a job limited on one
-# Codex account moves to another family unless this is true.
+# limits (https://github.com/openai/codex/issues/20884). This one switch covers
+# new runs and handoff (it applies to new runs even with enabled = false above):
+# - New runs: the first configured Codex account is the primary. While it is
+#   signed out, cooling down or at usage_exhausted_pct, no Codex account is
+#   auto-picked; routing moves to another family. Pins are unaffected.
+# - Handoff: a job limited on one Codex account moves to another family.
+# true lets your other Codex accounts stand in for both.
 codex_account_hop = false
 briefing_max_bytes = 8192 # 1024..65536; the original task is never cut
 
