@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ func (reportSource) Read(ctx context.Context, tool, profile string) (usage.Data,
 	}
 	return (usage.Unsupported{}).Read(ctx, tool, profile)
 }
+
 func reportRig(t *testing.T) *limitRig {
 	r := newLimitRig(t, "")
 	r.app.UsageSource = reportSource{}
@@ -39,6 +41,7 @@ func reportRig(t *testing.T) *limitRig {
 	}
 	return r
 }
+
 func TestReportJSONGolden(t *testing.T) {
 	for _, command := range []string{"usage", "status"} {
 		t.Run(command, func(t *testing.T) {
@@ -76,6 +79,90 @@ func TestReportJSONGolden(t *testing.T) {
 			}
 			if string(got) != string(want) {
 				t.Fatalf("JSON differs from %s\ngot:\n%s", path, got)
+			}
+		})
+	}
+}
+
+func TestReportPlainGolden(t *testing.T) {
+	for _, command := range []string{"usage", "status"} {
+		t.Run(command, func(t *testing.T) {
+			r := reportRig(t)
+			if code := r.run("--plain", command); code != 0 {
+				t.Fatalf("code %d: %s", code, r.diag.String())
+			}
+			path := filepath.Join("testdata", "report_"+command+".plain")
+			if os.Getenv("UPDATE_REPORT_GOLDEN") == "1" {
+				if err := os.WriteFile(path, r.out.Bytes(), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.out.String() != string(want) {
+				t.Fatalf("plain output differs from %s\ngot:\n%s", path, r.out.String())
+			}
+		})
+	}
+}
+
+func TestReportHumanTables(t *testing.T) {
+	for _, tc := range []struct {
+		command  string
+		headers  []string
+		contains []string
+	}{
+		{"usage", []string{"Tool", "Account", "Used this week", "Used 5h", "Status", "Last read", "Domain", "Note"}, []string{"96%", "10.56%", "none (Ultra)", "cooldown until", "unavailable", "no verified safe source", "39%", "Thu 1 Jan"}},
+		{"status", []string{"Tool", "Account", "Login", "Cooldown", "Domain", "Note"}, []string{"signed-in", "until", "-"}},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			r := reportRig(t)
+			if code := r.run(tc.command); code != 0 {
+				t.Fatalf("code %d: %s", code, r.diag.String())
+			}
+			text := r.out.String()
+			t.Logf("sb %s:\n%s", tc.command, text)
+			lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+			if tc.command == "usage" {
+				if lines[0] != "Usage (read-only sources; login is not a credit claim)" {
+					t.Fatal(lines[0])
+				}
+				lines = lines[1:]
+			}
+			offsets := make([]int, len(tc.headers))
+			start := 0
+			for i, h := range tc.headers {
+				n := strings.Index(lines[0][start:], h)
+				if n < 0 {
+					t.Fatalf("missing header %q", h)
+				}
+				offsets[i] = start + n
+				start = offsets[i] + len(h)
+			}
+			for _, line := range lines {
+				if strings.Contains(line, "=") || strings.Contains(line, "used:") {
+					t.Fatal(line)
+				}
+				for _, offset := range offsets {
+					if len(line) <= offset || line[offset] == ' ' {
+						t.Fatalf("column at %d misaligned: %q", offset, line)
+					}
+				}
+			}
+			if tc.command == "usage" {
+				if err := state.Save(r.statePath(), map[string]time.Time{}); err != nil {
+					t.Fatal(err)
+				}
+				if r.run("usage") != 0 || !strings.Contains(r.out.String(), "exhausted") {
+					t.Fatal("missing exhausted status", r.out.String())
+				}
+			}
+			for _, part := range tc.contains {
+				if !strings.Contains(text, part) {
+					t.Fatalf("missing %q", part)
+				}
 			}
 		})
 	}

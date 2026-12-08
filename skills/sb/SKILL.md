@@ -51,19 +51,25 @@ Pinning:
   configured profile, which is the pin).
 - Pinned runs never hand off.
 
-`sb status` (`--plain` gives the same) has tab-separated tool, profile, login
-(`signed-in`, `signed-out`, `unknown`), diagnostic (`-` if none), and cooldown
-(`-` or `cooldown until ...`) columns. JSON has `accounts[]` with `login_ok`,
-`error`, `cooldown_until`, `cooldown_kind`, `cooldown_source`, and
-`cooldown_set_by`. Login status does not imply usable credits.
+`sb status` and `sb usage` default to human tables. Never parse their aligned
+spacing or wording: agents and scripts must use `--json` (stable fields) or
+`--plain` (stable tab-separated rows). Status table columns are Tool, Account,
+Login, Cooldown, Domain and Note. Login status does not imply usable credits.
+Plain status rows contain tool, profile, login, diagnostic, cooldown and
+`domain=<domain>` (or `domain=null`). JSON `accounts[]` includes `login_ok`,
+`error`, `cooldown_until`, `cooldown_kind`, `cooldown_source`, and `cooldown_set_by`.
 
-`sb usage` (`--plain` gives the same) rows have tool, profile, `weekly=used:<pct>` (percentages are used),
-`five_hour=used:<pct>`, status and `domain=<email domain>` (or `null`). Status is `available`, `exhausted`, `cooldown until ...`, `last read ...` for a stale reading, or a source error. Cooldown takes precedence over exhaustion and errors. JSON `accounts[]` includes `weekly_used_pct`,
-`five_hour_used_pct`, `weekly_resets_at`, `five_hour_resets_at`, `login_ok`,
-`error`, `source`, and `extra`. Null means unknown, not zero. Sources include
-read-only live usage and cached snapshots; unavailable data stays null. Grok CLI
-can't report plan usage headlessly. Claude Ultra may show
-`five_hour=none (Ultra)`.
+Usage table columns are Tool, Account, Used this week, Used 5h, Status, Last read,
+Domain and Note. Percentages are used; unknown values show `-`. A stale last-good
+reading retains its values and shows its time in Last read. Status is available,
+exhausted, cooldown or unavailable; cooldown takes precedence over exhaustion,
+stale readings, and errors. Plain rows retain `weekly=used:<pct>`,
+`five_hour=used:<pct>` and `domain=<domain>` labels (or `null`), with
+`five_hour=none (Ultra)` for no 5-hour window. JSON `accounts[]` includes
+`weekly_used_pct`, `five_hour_used_pct`, `weekly_resets_at`,
+`five_hour_resets_at`, `login_ok`, `error`, `source`, and `extra`. Null means
+unknown, not zero. Sources include read-only live usage and cached snapshots;
+unavailable data stays null. Grok CLI can't report plan usage headlessly.
 
 ACP clients such as Zed can use sb as an agent; each prompt is a routed `sb exec`
 run and replies stream as `agent_message_chunk` text. In Zed `settings.json`:

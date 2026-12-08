@@ -287,9 +287,19 @@ apart; mutating calls are never retried.
 
 ### Reading `sb usage`
 
-- Percentages are **used**, not left.
-- Status values are `available`, `exhausted`, `cooldown until ...`, `last read ...` for a stale last-good reading, or a source error. Precedence is cooldown > exhausted > stale last-good > source error > available.
-- The `domain=` column shows the email domain only, or `null`.
+- Default `sb usage` and `sb status` output is a human table. Agents and scripts
+  must use `--json` for stable fields or `--plain` for stable tab-separated rows;
+  do not parse the aligned table, whose spacing and wording may change.
+- Usage columns are Tool, Account, Used this week, Used 5h, Status, Last read,
+  Domain and Note. Percentages are **used**, not left; unknown values show `-`.
+  Status is available, exhausted, cooldown or unavailable. Stale last-good values
+  retain their status and show their read time; cooldown takes precedence over
+  exhaustion, stale readings and source errors.
+- Status columns are Tool, Account, Login, Cooldown, Domain and Note. Login does
+  not imply usable credits.
+- Plain usage rows retain `weekly=used:<pct>`, `five_hour=used:<pct>` and
+  `domain=<domain>` labels (`null` when unknown), or `five_hour=none (Ultra)`.
+  Plain status rows include the diagnostic, cooldown and `domain=` labels.
 - Exhausted accounts are excluded from automatic selection; pins still work.
 - Each launch prints `sb: using <account>` on stderr.
 - A headless run that fails on a limit before any stdout sets a cooldown and retries the original prompt on the next eligible account. Pins never hop, and `codex_account_hop=false` still blocks other Codex accounts.

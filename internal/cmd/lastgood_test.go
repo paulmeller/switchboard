@@ -33,18 +33,18 @@ func TestLastGoodPersistsAndDryRunIsReadOnly(t *testing.T) {
 func TestUsageCooldownOverridesSourceErrorAndLastGoodEndToEnd(t *testing.T) {
 	r := newLimitRig(t, "", nil...)
 	r.app.UsageSource = profileUsage{"codex/work": 16}
-	if r.run("usage") != 0 || !strings.Contains(r.out.String(), "codex\twork\tweekly=used:16%") {
+	if r.run("--plain", "usage") != 0 || !strings.Contains(r.out.String(), "codex\twork\tweekly=used:16%") {
 		t.Fatal(r.out.String(), r.diag.String())
 	}
 	r.app.UsageSource = usage.Unsupported{}
-	_ = r.run("usage")
+	_ = r.run("--plain", "usage")
 	if !strings.Contains(r.out.String(), "weekly=used:16%") || !strings.Contains(r.out.String(), "last read ") {
 		t.Fatal(r.out.String())
 	}
 	if r.run("cooldown", "claude/work") != 0 {
 		t.Fatal(r.diag.String())
 	}
-	_ = r.run("usage")
+	_ = r.run("--plain", "usage")
 	for _, line := range strings.Split(r.out.String(), "\n") {
 		if strings.HasPrefix(line, "claude\twork\t") && strings.Contains(line, "cooldown until ") {
 			return

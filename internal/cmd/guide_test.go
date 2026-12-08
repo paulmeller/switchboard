@@ -12,6 +12,9 @@ func TestAgentGuide(t *testing.T) {
 	if !strings.HasPrefix(sbguide.Guide, "---\nname: sb\n") || !strings.Contains(sbguide.Guide, "\ndescription: Use this when") {
 		t.Fatal("invalid guide frontmatter")
 	}
+	if !strings.Contains(sbguide.Guide, "must use `--json`") || !strings.Contains(sbguide.Guide, "stable tab-separated rows") {
+		t.Fatal("guide missing output contract")
+	}
 	for _, args := range [][]string{{"help", "--agent"}, {"--json", "help", "--agent"}, {"help", "--agent", "--plain"}} {
 		var out, diag bytes.Buffer
 		a := App{Out: &out, Err: &diag, Home: t.TempDir()}
