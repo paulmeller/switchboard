@@ -20,6 +20,7 @@ type Row struct {
 	Profile          string         `json:"profile"`
 	Account          *string        `json:"account"`
 	Plan             *string        `json:"plan"`
+	EmailDomain      *string        `json:"email_domain"`
 	LoginOK          *bool          `json:"login_ok"`
 	WeeklyUsedPct    *float64       `json:"weekly_used_pct"`
 	WeeklyResetsAt   *string        `json:"weekly_resets_at"`
@@ -30,6 +31,8 @@ type Row struct {
 	Error            *string        `json:"error"`
 	CheckedAt        string         `json:"checked_at"`
 	CooldownUntil    *string        `json:"cooldown_until"`
+	Stale            bool           `json:"stale"`
+	LastGoodAt       *string        `json:"last_good_at"`
 }
 type Report struct {
 	SchemaVersion int    `json:"schema_version"`

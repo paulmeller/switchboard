@@ -347,3 +347,8 @@ func (a *App) cooldownCommand(c CLI, durationFlag bool) int {
 	}
 	return a.emit(c, map[string]any{"account": id, "until": until.Local().Format(time.RFC3339), "dry_run": c.DryRun}, []string{id + "\tcooldown reported"})
 }
+
+func sydneyRFC3339(t time.Time) string {
+	loc, _ := time.LoadLocation("Australia/Sydney")
+	return t.In(loc).Format(time.RFC3339)
+}

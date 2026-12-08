@@ -2,6 +2,7 @@
 package provider
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -473,8 +474,9 @@ type Probe interface {
 }
 type Status struct {
 	Account
-	LoginOK *bool   `json:"login_ok"`
-	Error   *string `json:"error"`
+	LoginOK     *bool   `json:"login_ok"`
+	EmailDomain *string `json:"email_domain"`
+	Error       *string `json:"error"`
 }
 type Live struct {
 	Home    string
@@ -562,10 +564,12 @@ func (l Live) Status(ctx context.Context, spec Spec) Status {
 	}
 	if a.Tool == "claude" {
 		var v struct {
-			LoggedIn *bool `json:"loggedIn"`
+			LoggedIn *bool  `json:"loggedIn"`
+			Email    string `json:"email"`
 		}
 		if json.Unmarshal(out.Bytes(), &v) == nil && v.LoggedIn != nil {
 			s.LoginOK = v.LoggedIn
+			s.EmailDomain = EmailDomain(v.Email)
 			return s
 		}
 	} else {
@@ -576,6 +580,9 @@ func (l Live) Status(ctx context.Context, spec Spec) Status {
 				if line == "Logged in using ChatGPT" || line == "Not logged in" {
 					v := line == "Logged in using ChatGPT"
 					s.LoginOK = &v
+					if v {
+						s.EmailDomain = codexDomain(ctx, env)
+					}
 					return s
 				}
 			}
@@ -585,4 +592,64 @@ func (l Live) Status(ctx context.Context, spec Spec) Status {
 		return fail("status failed; check login with the genuine CLI")
 	}
 	return fail("unrecognized status response")
+}
+
+// EmailDomain returns only a conservative DNS domain, discarding the address.
+func EmailDomain(email string) *string {
+	parts := strings.Split(email, "@")
+	if len(parts) != 2 || parts[0] == "" || len(parts[1]) > 253 {
+		return nil
+	}
+	domain := strings.ToLower(parts[1])
+	if !regexp.MustCompile(`^[a-z0-9]+(?:[a-z0-9.-]*[a-z0-9])?$`).MatchString(domain) || !strings.Contains(domain, ".") || strings.Contains(domain, "..") {
+		return nil
+	}
+	return &domain
+}
+
+func codexDomain(ctx context.Context, env []string) *string {
+	c := exec.CommandContext(ctx, "codex", "-s", "read-only", "app-server")
+	c.Env = env
+	c.Stderr = io.Discard
+	c.WaitDelay = 100 * time.Millisecond
+	in, err := c.StdinPipe()
+	if err != nil {
+		return nil
+	}
+	out, err := c.StdoutPipe()
+	if err != nil {
+		return nil
+	}
+	if c.Start() != nil {
+		return nil
+	}
+	defer func() { _ = in.Close(); _ = c.Process.Kill(); _ = c.Wait() }()
+	enc := json.NewEncoder(in)
+	if enc.Encode(map[string]any{"id": 1, "method": "initialize", "params": map[string]any{"clientInfo": map[string]string{"name": "switchboard", "version": "0.1.0"}}}) != nil {
+		return nil
+	}
+	scan := bufio.NewScanner(io.LimitReader(out, 262144))
+	scan.Buffer(make([]byte, 4096), 65536)
+	for scan.Scan() {
+		var m struct {
+			ID     int `json:"id"`
+			Result struct {
+				Account struct {
+					Email string `json:"email"`
+				} `json:"account"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(scan.Bytes(), &m) != nil {
+			return nil
+		}
+		if m.ID == 1 {
+			if enc.Encode(map[string]any{"method": "initialized"}) != nil || enc.Encode(map[string]any{"id": 2, "method": "account/read", "params": map[string]bool{"refreshToken": false}}) != nil {
+				return nil
+			}
+		}
+		if m.ID == 2 {
+			return EmailDomain(m.Result.Account.Email)
+		}
+	}
+	return nil
 }

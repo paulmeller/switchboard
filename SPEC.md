@@ -223,12 +223,9 @@ harvest_min_headroom_pct (default 10, finite 0..100) and the binding window's ow
 reset known, in the future and within harvest_window_hours (default 6, finite
 and >= 0; zero disables harvesting). Prefer the soonest binding reset among
 harvest-eligible accounts; otherwise most headroom. Under-cap accounts below the
-minimum still rank above unknown usage. Exhausted accounts with remaining quota
-prefer most headroom. Fully used accounts prefer the soonest known binding reset,
-missing resets last. Ties prefer work before personal. Harvest reasons use
+minimum still rank above unknown usage. Ties prefer work before personal. Harvest reasons use
 "expiring soon: resets HH:MM ZONE, N% left"; most-headroom reasons use
-"most headroom: N% left". Routing only falls back to another family if none is
-signed in outside cooldown, apart from the quota pool and Codex primary rules
+"most headroom: N% left". Routing falls back to another family when no account in the selected family is eligible (signed out, unknown login, cooled or exhausted are not eligible), apart from the quota pool and Codex primary rules.
 (handoff adds the Codex rule under Mid-task handoff). No usable account exits 3.
 
 --account / SB_ACCOUNT / TOML pin are hard pins in that precedence: bypass Jev

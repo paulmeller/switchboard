@@ -1,7 +1,9 @@
 package provider
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -255,6 +257,29 @@ func TestChildRunnerExit(t *testing.T) {
 		code, err := Run(path, nil, nil)
 		if err != nil || code != tc.code {
 			t.Fatalf("child exit: %d, %v", code, err)
+		}
+	}
+}
+
+func TestStatusEmailDomainOnly(t *testing.T) {
+	dir := t.TempDir()
+	claude := "#!/bin/sh\nprintf '%s\\n' '{\"loggedIn\":true,\"email\":\"person@example.test\"}'\n"
+	codex := "#!/bin/sh\nif [ \"$1\" = login ]; then echo 'Logged in using ChatGPT'; exit; fi\nread line\nprintf '%s\\n' '{\"id\":1,\"result\":{}}'\nread line\nread line\nprintf '%s\\n' '{\"id\":2,\"result\":{\"account\":{\"email\":\"person@example.test\"}}}'\n"
+	for name, script := range map[string]string{"claude": claude, "codex": codex} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	for _, tool := range []string{"claude", "codex"} {
+		spec := NewRegistry(nil).Spec(Account{Tool: tool, Profile: "work"})
+		if tool == "claude" {
+			spec.ConfigDir = t.TempDir()
+		}
+		s := (Live{Home: t.TempDir(), Env: os.Environ()}).Status(context.Background(), spec)
+		b, _ := json.Marshal(s)
+		if s.EmailDomain == nil || *s.EmailDomain != "example.test" || bytes.Contains(b, []byte("person@")) {
+			t.Fatalf("%s: %s", tool, b)
 		}
 	}
 }

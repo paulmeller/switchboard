@@ -146,12 +146,6 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 			if c.Headroom == nil {
 				return 1
 			}
-			if *c.Headroom <= 0 {
-				return 3
-			}
-			if c.Exhausted {
-				return 2
-			}
 			return 0
 		}
 		sort.SliceStable(indexes, func(i, j int) bool {
@@ -168,13 +162,6 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 					return a.reset.Before(b.reset)
 				}
 				return *a.Headroom > *b.Headroom
-			case 2:
-				return *a.Headroom > *b.Headroom
-			case 3:
-				if a.reset.IsZero() != b.reset.IsZero() {
-					return !a.reset.IsZero()
-				}
-				return a.reset.Before(b.reset)
 			}
 			return false
 		})
@@ -186,23 +173,14 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 		reason := "unknown usage, ranked below known headroom"
 		if c.Headroom != nil {
 			reason = fmt.Sprintf("most headroom: %g%% left", *c.Headroom)
-			if c.Exhausted {
-				reason = "all exhausted; " + reason
-			}
 		}
-		if c.Headroom != nil && *c.Headroom <= 0 {
-			reason = "all exhausted; reset unknown"
-		}
-		if harvest(*c) || (c.Headroom != nil && *c.Headroom <= 0 && !c.reset.IsZero()) {
+		if harvest(*c) {
 			loc, err := time.LoadLocation("Australia/Sydney")
 			if err != nil || loc == nil {
 				loc = time.UTC
 			}
 			reset := c.reset.In(loc).Format("15:04 MST")
 			reason = fmt.Sprintf("expiring soon: resets %s, %g%% left", reset, *c.Headroom)
-			if *c.Headroom <= 0 {
-				reason = "all fully used; soonest reset " + reset
-			}
 		}
 		return c.account, reason, candidates
 	}

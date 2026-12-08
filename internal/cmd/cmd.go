@@ -288,6 +288,19 @@ parsedVersion:
 		}
 		r, code := usage.Collect(background, source, reg, 5*time.Second, time.Now())
 		now := time.Now()
+		statuses := []provider.Status{}
+		if a.UsageSource == nil {
+			statuses = a.statuses(background, reg)
+		}
+		for i := range r.Accounts {
+			for _, st := range statuses {
+				if st.Tool == r.Accounts[i].Tool && st.Profile == r.Accounts[i].Profile {
+					r.Accounts[i].EmailDomain = st.EmailDomain
+					break
+				}
+			}
+		}
+		restoreLastGood(r.Accounts, filepath.Join(filepath.Dir(state.Path(a.Home, a.value("XDG_STATE_HOME"))), "usage-last-good.json"), c.DryRun)
 		cooldowns, err := state.Load(state.Path(a.Home, a.value("XDG_STATE_HOME")))
 		if err != nil {
 			return a.fail(2, err.Error())
@@ -300,18 +313,23 @@ parsedVersion:
 				status = "exhausted"
 			}
 			if until := cooldowns[v.Tool+"/"+v.Profile]; until.After(now) {
-				t := until.Format(time.RFC3339)
+				t := sydneyRFC3339(until)
 				v.CooldownUntil = &t
 				status = "cooldown until " + sydneyClock(until, now)
 			}
-			if v.Error != nil {
+			if v.Error != nil && !v.Stale {
 				status = *v.Error
+			}
+			if v.Stale {
+				if at, err := time.Parse(time.RFC3339, *v.LastGoodAt); err == nil {
+					status += "; last read " + sydneyClock(at, now)
+				}
 			}
 			five := usedPercent(v.FiveHourUsedPct)
 			if v.Extra["five_hour_window"] == "none" {
 				five = "none (Ultra)"
 			}
-			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s", v.Tool, v.Profile, usedPercent(v.WeeklyUsedPct), five, status))
+			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s\tdomain=%s", v.Tool, v.Profile, usedPercent(v.WeeklyUsedPct), five, status, domainText(v.EmailDomain)))
 		}
 		if e := a.emit(c, r, lines); e != 0 {
 			return e
@@ -341,7 +359,7 @@ parsedVersion:
 			if r.Error != nil {
 				diagnostic = *r.Error
 			}
-			lines = append(lines, r.Tool+"\t"+r.Profile+"\t"+s+"\t"+diagnostic+"\t"+cooldowns[i])
+			lines = append(lines, r.Tool+"\t"+r.Profile+"\t"+s+"\t"+diagnostic+"\t"+cooldowns[i]+"\tdomain="+domainText(r.EmailDomain))
 		}
 		if e := a.emit(c, map[string]any{"accounts": rows, "notice": "Login status does not imply usable credits."}, lines); e != 0 {
 			return e
@@ -641,7 +659,7 @@ parsedVersion:
 		}
 		return a.emit(c, result, lines)
 	}
-	fmt.Fprintln(a.Err, "sb: "+line)
+	fmt.Fprintln(a.Err, "sb: using "+line)
 	if headless {
 		return a.execWithHandoff(c, conf, d, order, pick)
 	}
@@ -834,4 +852,11 @@ func usedPercent(v *float64) string {
 		return "null"
 	}
 	return "used:" + percent(v)
+}
+
+func domainText(v *string) string {
+	if v == nil {
+		return "null"
+	}
+	return *v
 }
