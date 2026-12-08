@@ -236,7 +236,7 @@ func TestACPChildFailureReasons(t *testing.T) {
 		name, config, account, want string
 		handoff                     bool
 	}{
-		{"exit", "", "codex/work", "codex/work exited 1 (cwd is not a git repository)", false},
+		{"exit", "", "codex/work", "codex/work exited 1; see sb's stderr log", false},
 		{"handoff", "default = 'codex'", "", "claude/work exited 1; see sb's stderr log", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -295,5 +295,198 @@ func TestACPChildFailureReasons(t *testing.T) {
 				t.Fatal(code)
 			}
 		})
+	}
+}
+
+func TestACPFailureHistoryAndHint(t *testing.T) {
+	for _, stderr := range []string{"boom", "Not inside a trusted directory and --skip-git-repo-check was not specified."} {
+		t.Run(stderr, func(t *testing.T) {
+			r := newHandoffRig(t, "", "")
+			bin := strings.TrimPrefix(r.app.Env[0], "PATH=")
+			record := filepath.Join(t.TempDir(), "args")
+			script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' \"$*\" > %q\ncase \"$*\" in *fail-marker) echo %q >&2; echo failed-reply; exit 1;; esac\necho successful-reply\n", record, stderr)
+			if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			in, send := io.Pipe()
+			out, receive := io.Pipe()
+			r.app.In, r.app.Out = in, receive
+			done := make(chan int, 1)
+			go func() { done <- r.app.Run([]string{"--no-log", "--account", "codex/work", "acp"}); _ = receive.Close() }()
+			scan := bufio.NewScanner(out)
+			read := func() map[string]any {
+				t.Helper()
+				if !scan.Scan() {
+					t.Fatal("missing response")
+				}
+				var m map[string]any
+				if err := json.Unmarshal(scan.Bytes(), &m); err != nil {
+					t.Fatal(err)
+				}
+				return m
+			}
+			cwd, _ := json.Marshal(t.TempDir())
+			fmt.Fprintf(send, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":%s}}`+"\n", cwd)
+			id := read()["result"].(map[string]any)["sessionId"].(string)
+			for i, task := range []string{"first-prompt", "fail-marker", "third-prompt"} {
+				fmt.Fprintf(send, `{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":%q}]}}`+"\n", i+2, id, task)
+				for {
+					m := read()
+					if m["method"] != nil {
+						continue
+					}
+					if i != 1 && m["result"] == nil {
+						t.Fatal(m)
+					}
+					if i == 1 {
+						msg := m["error"].(map[string]any)["message"].(string)
+						if strings.Contains(msg, stderr) || (strings.Contains(msg, "Codex refuses") != (stderr != "boom")) {
+							t.Fatal(msg)
+						}
+						if stderr == "boom" && !strings.Contains(msg, "; see sb's stderr log") {
+							t.Fatal(msg)
+						}
+					}
+					break
+				}
+			}
+			data, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(data)
+			if !strings.Contains(text, "first-prompt") || !strings.Contains(text, "successful-reply") || !strings.Contains(text, "fail-marker") || strings.Contains(text, "failed-reply") {
+				t.Fatal(text)
+			}
+			_ = send.Close()
+			if code := <-done; code != 0 {
+				t.Fatal(code)
+			}
+		})
+	}
+}
+
+func TestACPDisconnectAndSignals(t *testing.T) {
+	for _, sig := range []syscall.Signal{0, syscall.SIGTERM, syscall.SIGINT} {
+		t.Run(fmt.Sprint(sig), func(t *testing.T) {
+			r := newHandoffRig(t, "", "")
+			bin := strings.TrimPrefix(r.app.Env[0], "PATH=")
+			childfile := filepath.Join(t.TempDir(), "child")
+			grandfile := filepath.Join(t.TempDir(), "grand")
+			script := fmt.Sprintf("#!/bin/sh\necho $$ > %q\n/bin/sleep 30 & child=$!\necho $child > %q\ntrap 'wait $child; exit 0' TERM\necho started\nwait $child\n", childfile, grandfile)
+			if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			in, send := io.Pipe()
+			out, receive := io.Pipe()
+			r.app.In, r.app.Out = in, receive
+			r.app.acpSignals = make(chan os.Signal, 1)
+			done := make(chan int, 1)
+			go func() {
+				done <- r.app.Run([]string{"--no-log", "--account", "claude/work", "acp"})
+				_ = receive.Close()
+			}()
+			scan := bufio.NewScanner(out)
+			read := func() map[string]any {
+				t.Helper()
+				if !scan.Scan() {
+					t.Fatal("missing response")
+				}
+				var m map[string]any
+				if err := json.Unmarshal(scan.Bytes(), &m); err != nil {
+					t.Fatal(err)
+				}
+				return m
+			}
+			cwd, _ := json.Marshal(t.TempDir())
+			fmt.Fprintf(send, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":%s}}`+"\n", cwd)
+			id := read()["result"].(map[string]any)["sessionId"].(string)
+			fmt.Fprintf(send, `{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":"wait"}]}}`+"\n", id)
+			read()
+			fmt.Fprintf(send, `{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":"wait"}]}}`+"\n", id)
+			if msg := read()["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "session busy") {
+				t.Fatal(msg)
+			}
+			pids := []int{}
+			for _, file := range []string{childfile, grandfile} {
+				b, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				pids = append(pids, pid)
+			}
+			if sig == 0 {
+				_ = send.Close()
+			} else {
+				r.app.acpSignals <- sig
+			}
+			// Drain any cancellation response so the pipe cannot block shutdown.
+			go io.Copy(io.Discard, out)
+			select {
+			case code := <-done:
+				want := 0
+				if sig != 0 {
+					want = 128 + int(sig)
+				}
+				if code != want {
+					t.Fatal(code)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("shutdown timed out")
+			}
+			_ = send.Close()
+			for _, pid := range pids {
+				deadline := time.Now().Add(time.Second)
+				for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+					time.Sleep(10 * time.Millisecond)
+				}
+				if syscall.Kill(pid, 0) == nil {
+					t.Fatalf("process %d survived", pid)
+				}
+			}
+		})
+	}
+}
+
+func TestACPLongLines(t *testing.T) {
+	r := newHandoffRig(t, "", "")
+	in, send := io.Pipe()
+	out, receive := io.Pipe()
+	r.app.In, r.app.Out = in, receive
+	done := make(chan int, 1)
+	go func() { done <- r.app.Run([]string{"--no-log", "acp"}); _ = receive.Close() }()
+	scan := bufio.NewScanner(out)
+	read := func() map[string]any {
+		t.Helper()
+		if !scan.Scan() {
+			t.Fatal("missing response")
+		}
+		var m map[string]any
+		if err := json.Unmarshal(scan.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	go func() {
+		fmt.Fprintln(send, strings.Repeat("x", 2*1024*1024))
+		fmt.Fprintln(send, strings.Repeat("x", 32*1024*1024+1))
+		fmt.Fprintln(send, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+		_ = send.Close()
+	}()
+	if m := read(); m["error"].(map[string]any)["code"] != float64(-32700) {
+		t.Fatal(m)
+	}
+	if m := read(); m["id"] != nil || m["error"].(map[string]any)["code"] != float64(-32600) {
+		t.Fatal(m)
+	}
+	if m := read(); m["result"] == nil {
+		t.Fatal(m)
+	}
+	if code := <-done; code != 0 {
+		t.Fatal(code)
 	}
 }

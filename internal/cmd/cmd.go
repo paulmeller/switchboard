@@ -92,6 +92,7 @@ type App struct {
 	Terminal *bool
 	// report, when set, receives the accounts an exec used (for MCP).
 	report     *execReport
+	acpSignals chan os.Signal
 	acpContext context.Context
 	acpDir     string
 	acpFail    *string

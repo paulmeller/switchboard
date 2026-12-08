@@ -350,11 +350,16 @@ Child stdout is wrapped in `session/update` notifications with `sessionId` and
 Only JSON-RPC messages appear on stdout; diagnostics and child stderr go to
 stderr. Prompt responses use `stopReason: "end_turn"`, or `"cancelled"` when
 cancelled. Cancellation kills the child process group and drops the cancelled turn
-from replay. Failed routed runs return JSON-RPC error -32603 with a safe sb reason;
+from replay. Failed turns retain the user prompt without the failed reply. EOF
+cancels all running prompts and exits 0 after cleanup. SIGINT, SIGTERM and SIGHUP
+cancel all process groups and exit with 128 plus the signal number. Lines over
+32 MiB are discarded and receive -32600 "request too large" with null id;
+subsequent requests are served. Failed routed runs return JSON-RPC error -32603 with a safe sb reason;
 the [ACP errors page](https://agentclientprotocol.com/protocol/v1/error) defines this
 as an unexpected receiver failure. Child failures name the final account and exit
-code, with a Codex git repository hint or a pointer to sb's stderr log. Parse errors use -32700, unknown requests -32601, invalid
-parameters or a busy session -32602, and session ID generation failure -32603.
+code, with a fixed Codex trusted-directory hint only when the final child stderr
+contains a known refusal, or otherwise a pointer to sb's stderr log. Parse errors use -32700, unknown requests -32601, invalid
+parameters or a busy session -32602 ("session busy: a prompt is already running"), and session ID generation failure -32603.
 Unknown notifications are ignored. `--dry-run` is rejected with exit 2.
 
 The spike has no tool calls, diffs, plans, permission requests, client filesystem

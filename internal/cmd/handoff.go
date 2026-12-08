@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -40,7 +39,11 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 	if a.acpContext != nil {
 		parent = a.acpContext
 	}
-	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	ctx, stop := context.WithCancel(parent)
+	if a.acpContext == nil {
+		stop()
+		ctx, stop = signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	}
 	defer stop()
 
 	job, prompt, max := pick.Tool, c.Run.Task, conf.Handoff.MaxHandoffs
@@ -61,8 +64,8 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		}
 		if a.acpFail != nil && run.code != 0 {
 			reason := fmt.Sprintf("%s exited %d", pick.ID(), run.code)
-			if pick.Tool == "codex" && !acpGitWorkTree(a.acpContext, a.acpDir) {
-				reason += " (cwd is not a git repository)"
+			if pick.Tool == "codex" && (strings.Contains(string(run.stderr), "Not inside a trusted directory") || strings.Contains(string(run.stderr), "--skip-git-repo-check was not specified")) {
+				reason += " (Codex refuses to run outside a trusted git directory)"
 			} else {
 				reason += "; see sb's stderr log"
 			}
@@ -175,12 +178,4 @@ func handoffContract() map[string]any {
 		"briefing":      "in memory and the next child's argv only; never written by sb",
 		"mcp_last_item": map[string]string{"account": "id that ran last", "limit": "rate_limit|usage_limit; omitted if the last run hit none", "handoffs": "array of {from, to, kind}"},
 	}
-}
-
-func acpGitWorkTree(parent context.Context, dir string) bool {
-	ctx, cancel := context.WithTimeout(parent, time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree")
-	out, err := cmd.Output()
-	return err == nil && strings.TrimSpace(string(out)) == "true"
 }

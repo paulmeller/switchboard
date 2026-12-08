@@ -360,7 +360,9 @@ func runWithContext(ctx context.Context, dir string, in io.Reader, out, errOut i
 			c.WaitDelay = 5 * time.Second
 		}
 		signals := make(chan os.Signal, 8)
-		signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+		if !group {
+			signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+		}
 		defer signal.Stop(signals)
 		if err := c.Start(); err != nil {
 			return 1, err

@@ -45,6 +45,7 @@ type runResult struct {
 	code   int
 	limit  *limitHit
 	stdout []byte
+	stderr []byte
 }
 
 // launchWatched launches the tool and, unless disabled, cools the account down
@@ -61,8 +62,8 @@ func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []strin
 		out, errOut := a.Out, a.Err
 		if conf.Cooldown.Auto {
 			out = io.MultiWriter(&outTail, out)
-			errOut = io.MultiWriter(&errTail, errOut)
 		}
+		errOut = io.MultiWriter(&errTail, errOut)
 		run = provider.RunACP(a.acpContext, a.acpDir, a.In, out, errOut)
 	}
 	if run == nil && capture {
@@ -75,7 +76,7 @@ func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []strin
 	start := time.Now()
 	code, err := provider.Launch(spec, args, a.Home, a.Env, false, run)
 	logRun(code, time.Since(start), err)
-	result := runResult{code: code, stdout: outTail.Bytes()}
+	result := runResult{code: code, stdout: outTail.Bytes(), stderr: errTail.Bytes()}
 	if err != nil || !conf.Cooldown.Auto || informational(args) {
 		return result, err
 	}

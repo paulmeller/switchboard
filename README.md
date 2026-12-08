@@ -90,9 +90,14 @@ logs` command helps debug. `mcpServers` supplied by the client are ignored.
 `--config`, `--no-log`, `--account`, and `SB_ACCOUNT` apply; `--dry-run` is
 rejected. Requests before initialization are accepted. A failed routed run returns a JSON-RPC error -32603 with a safe sb reason
 ([ACP errors](https://agentclientprotocol.com/protocol/v1/error): the receiver failed unexpectedly).
-Child failures name the account and exit code, with a git repository hint for Codex
-or a pointer to sb's stderr log. Cancellation kills the child process group and drops
-the cancelled turn from replay.
+Child failures name the final account and exit code. A fixed Codex trusted-directory
+hint appears only when the child's stderr contains a known refusal; otherwise the
+message points to sb's stderr log. Replay keeps failed prompts without their replies
+and drops cancelled turns. Cancellation and client disconnect stop child process
+groups; disconnect exits 0 after cleanup. SIGINT, SIGTERM and SIGHUP also stop
+process groups and exit with 128 plus the signal number. Requests are limited to
+32 MiB per line; oversized lines receive -32600 and serving continues. A second
+prompt on a busy session receives -32602 with a session busy message.
 
 **Limitations (spike)**
 

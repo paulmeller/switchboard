@@ -10,13 +10,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"unicode/utf8"
 
 	"switchboard/internal/provider"
 )
+
+var acpLineLimit = 32 * 1024 * 1024
 
 type acpSession struct {
 	cwd       string
@@ -32,18 +37,26 @@ type acpServer struct {
 	app      *App
 	cli      CLI
 	wg       sync.WaitGroup
+	closing  atomic.Bool
 }
 
 func (s *acpServer) send(v any) {
+	if s.closing.Load() {
+		return
+	}
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	_ = json.NewEncoder(s.app.Out).Encode(v)
 }
 
-func (s *acpServer) reply(id json.RawMessage, result any, code int) {
+func (s *acpServer) reply(id json.RawMessage, result any, code int, messages ...string) {
 	m := map[string]any{"jsonrpc": "2.0", "id": id}
 	if code != 0 {
-		m["error"] = map[string]any{"code": code, "message": map[int]string{-32601: "method not found", -32602: "invalid params", -32603: "internal error"}[code]}
+		message := map[int]string{-32601: "method not found", -32602: "invalid params", -32603: "internal error"}[code]
+		if len(messages) > 0 {
+			message = messages[0]
+		}
+		m["error"] = map[string]any{"code": code, "message": message}
 	} else {
 		m["result"] = result
 	}
@@ -114,11 +127,90 @@ func (a *App) serveACP(c CLI) int {
 	if in == nil {
 		in = os.Stdin
 	}
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 4096), 1024*1024)
-	for scanner.Scan() {
+	type lineResult struct {
+		data      []byte
+		oversized bool
+		err       error
+	}
+	lines := make(chan lineResult)
+	readerDone := make(chan struct{})
+	defer close(readerDone)
+	deliver := func(line lineResult) bool {
+		select {
+		case lines <- line:
+			return true
+		case <-readerDone:
+			return false
+		}
+	}
+	go func() {
+		reader := bufio.NewReader(in)
+		for {
+			var line []byte
+			oversized := false
+			for {
+				part, prefix, err := reader.ReadLine()
+				if !oversized {
+					if len(line)+len(part) > acpLineLimit {
+						oversized = true
+						line = nil
+					} else {
+						line = append(line, part...)
+					}
+				}
+				if err != nil {
+					if err != io.EOF || len(line) == 0 && !oversized {
+						deliver(lineResult{err: err})
+						return
+					}
+					prefix = false
+				}
+				if !prefix {
+					if !deliver(lineResult{data: line, oversized: oversized}) {
+						return
+					}
+					if err != nil {
+						deliver(lineResult{err: err})
+						return
+					}
+					break
+				}
+			}
+		}
+	}()
+	signals := a.acpSignals
+	if signals == nil {
+		signals = make(chan os.Signal, 1)
+		signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+		defer signal.Stop(signals)
+	}
+	exitCode := 0
+serve:
+	for {
+		var line lineResult
+		select {
+		case sig := <-signals:
+			if n, ok := sig.(syscall.Signal); ok {
+				exitCode = 128 + int(n)
+			} else {
+				exitCode = 1
+			}
+			break serve
+		case line = <-lines:
+		}
+		if line.err != nil {
+			if line.err != io.EOF {
+				fmt.Fprintln(a.Err, "sb: acp read error")
+				exitCode = 1
+			}
+			break
+		}
+		if line.oversized {
+			s.reply(nil, nil, -32600, "request too large")
+			continue
+		}
 		var req mcpRequest
-		if json.Unmarshal(scanner.Bytes(), &req) != nil {
+		if json.Unmarshal(line.data, &req) != nil {
 			s.send(map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": "parse error"}})
 			continue
 		}
@@ -194,7 +286,12 @@ func (a *App) serveACP(c CLI) int {
 			task := strings.Join(parts, "\n\n")
 			s.mu.Lock()
 			session := s.sessions[p.SessionID]
-			if session == nil || session.cancel != nil || task == "" {
+			if session != nil && session.cancel != nil {
+				s.mu.Unlock()
+				s.reply(req.ID, nil, -32602, "session busy: a prompt is already running")
+				continue
+			}
+			if session == nil || task == "" {
 				s.mu.Unlock()
 				s.reply(req.ID, nil, -32602)
 				continue
@@ -239,8 +336,11 @@ func (a *App) serveACP(c CLI) int {
 				writer.flush()
 				s.mu.Lock()
 				cancelled := session.cancelled
-				if !cancelled && code == 0 {
-					session.history += "User: " + task + "\nAssistant: " + string(writer.output.Bytes()) + "\n"
+				if !cancelled {
+					session.history += "User: " + task + "\n"
+					if code == 0 {
+						session.history += "Assistant: " + string(writer.output.Bytes()) + "\n"
+					}
 					limit := 8192
 					if conf, err := sub.loadConfig(c); err == nil {
 						limit = conf.Handoff.BriefingMaxBytes
@@ -267,12 +367,17 @@ func (a *App) serveACP(c CLI) int {
 			s.reply(req.ID, nil, -32601)
 		}
 	}
-	s.wg.Wait()
-	if scanner.Err() != nil {
-		fmt.Fprintln(a.Err, "sb: acp read error")
-		return 1
+	s.closing.Store(true)
+	s.mu.Lock()
+	for _, session := range s.sessions {
+		if session.cancel != nil {
+			session.cancelled = true
+			session.cancel()
+		}
 	}
-	return 0
+	s.mu.Unlock()
+	s.wg.Wait()
+	return exitCode
 }
 
 var _ io.Writer = (*acpWriter)(nil)
