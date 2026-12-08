@@ -242,7 +242,7 @@ eligible rows at two seconds per row; errors/timeouts reuse cache up to TTL+5m,
 otherwise null usage. Cache writes best effort on launch only. Dry-run/classify
 never write cooldown/usage-cache state or create homes; decision logging is the only
 intentional write unless `--no-log`. Task text still goes to configured keyed classifiers.
-Usage stays isolated with 6 + N_agy rows and five seconds per row. Claude rows use 15 seconds and Antigravity rows 20 seconds in both usage and selection, and selection fetches them only when Antigravity is the selected family and only for auto-eligible accounts (pool representatives and unpooled accounts). Ties prefer config order.
+Usage stays isolated with 5 + N_agy rows and five seconds per row. Claude rows use 15 seconds and Antigravity rows 20 seconds in both usage and selection, and selection fetches them only when Antigravity is the selected family and only for auto-eligible accounts (pool representatives and unpooled accounts). Ties prefer config order.
 
 Classify/dry-run include family/source/probability/confidence, final tool/profile,
 account reason, why and existing difficulty/raw Jev metrics. candidates includes
