@@ -31,8 +31,13 @@ func TestDefaultRowsAndFailures(t *testing.T) {
 	now := time.Date(2026, 11, 11, 1, 0, 0, 0, time.UTC)
 	for _, mode := range []int{0, 1, 2} {
 		r, code := Collect(context.Background(), fakeSource{mode}, provider.NewRegistry(nil), time.Millisecond, now)
-		if len(r.Accounts) != 7 {
+		if len(r.Accounts) != 6 {
 			t.Fatal("row count")
+		}
+		for _, a := range r.Accounts {
+			if a.Tool == "claude" && a.Profile != "work" && a.Profile != "personal" {
+				t.Fatal("unexpected claude row", a.Profile)
+			}
 		}
 		if (mode == 1) != (code == 0) {
 			t.Fatal("exit status")

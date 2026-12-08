@@ -107,17 +107,17 @@ func TestSourceAllowlistAndIsolation(t *testing.T) {
 		}
 		return nil, errors.New("private failure")
 	})
-	for _, profile := range []string{"work", "personal", "plain"} {
+	for _, profile := range []string{"work", "personal"} {
 		d, e := (Claude{Runner: runner, Home: "/fake", Env: []string{"CLAUDE_CODE_OAUTH_TOKEN=fixture", "ANTHROPIC_API_KEY=fixture", "CLAUDE_OAUTH_TOKEN_1=fixture"}}).Read(context.Background(), "claude", profile)
 		if e != nil || d.LoginOK == nil || *d.LoginOK || d.Weekly != nil || d.Notice == "" {
 			t.Fatal("Claude login only")
 		}
 	}
-	if !reflect.DeepEqual(dirs, []string{"CLAUDE_CONFIG_DIR=/fake/.local/share/claude-usage/work", "CLAUDE_CONFIG_DIR=/fake/.local/share/claude-usage/personal", "CLAUDE_CONFIG_DIR=/fake/.claude"}) {
+	if !reflect.DeepEqual(dirs, []string{"CLAUDE_CONFIG_DIR=/fake/.local/share/claude-usage/work", "CLAUDE_CONFIG_DIR=/fake/.local/share/claude-usage/personal"}) {
 		t.Fatal("isolated config dirs")
 	}
 	(Grok{Runner: runner}).Read(context.Background(), "grok", "cli")
-	if !reflect.DeepEqual(calls, []Operation{ClaudeLogin, ClaudeLogin, ClaudeLogin, GrokUsage}) {
+	if !reflect.DeepEqual(calls, []Operation{ClaudeLogin, ClaudeLogin, GrokUsage}) {
 		t.Fatal("unexpected operation")
 	}
 }
@@ -188,7 +188,7 @@ func TestLiveCollectionTimeoutAndPartial(t *testing.T) {
 	})
 	sources := Sources{"codex": Codex{Runner: runner, Home: "/fake"}, "claude": Claude{Runner: runner, Home: "/fake"}, "grok": Grok{Runner: runner}}
 	report, code := Collect(context.Background(), sources, provider.NewRegistry(nil), 5*time.Millisecond, time.Now())
-	if code != 0 || len(report.Accounts) != 7 || report.SchemaVersion != 1 {
+	if code != 0 || len(report.Accounts) != 6 || report.SchemaVersion != 1 {
 		t.Fatal("partial success contract")
 	}
 	for _, i := range []int{2, 3} {
@@ -231,13 +231,20 @@ func TestClaudeSignedOutTransport(t *testing.T) {
 			t.Fatal(err)
 		}
 		source := Sources{"claude": Claude{Runner: Commands{}, Home: dir, Env: []string{"PATH=" + dir}}}
-		report, code := Collect(context.Background(), source, provider.NewRegistry(nil), time.Second, time.Now())
-		row := report.Accounts[6]
-		if tc.ok {
-			if code != 0 || row.LoginOK == nil || *row.LoginOK || row.Source == nil || row.Error == nil || *row.Error != "login-only source; quota not reported" {
-				t.Fatal("signed-out plain login must be a successful source read")
+		reg := provider.NewRegistry([]provider.Spec{{Account: provider.Account{Tool: "claude", Profile: "token"}, TokenEnv: "FAKE_TOKEN"}})
+		report, code := Collect(context.Background(), source, reg, time.Second, time.Now())
+		var row Row
+		for _, r := range report.Accounts {
+			if r.Tool == "claude" && r.Profile == "token" {
+				row = r
 			}
-			if report.Accounts[0].Error == nil || *report.Accounts[0].Error != "Claude /usage unavailable; quota not reported" {
+		}
+		if tc.ok {
+			if code != 0 || row.LoginOK == nil || *row.LoginOK || row.Source == nil || row.Error == nil {
+				t.Fatal("signed-out login-only profile must be a successful source read", row.Error)
+			}
+			base, _ := Collect(context.Background(), source, provider.NewRegistry(nil), time.Second, time.Now())
+			if base.Accounts[0].Error == nil || *base.Accounts[0].Error != "Claude /usage unavailable; quota not reported" {
 				t.Fatal("profile quota limitation")
 			}
 		} else if code != 1 || row.LoginOK != nil || row.Source != nil {

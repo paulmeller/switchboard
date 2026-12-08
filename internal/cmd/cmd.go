@@ -75,7 +75,7 @@ type CLI struct {
 	} `cmd:"" help:"Sign in to a configured account using the genuine CLI."`
 	Rex        RexCmd `cmd:"" help:"One Rex session per repo; each job is a named window. Example: sb rex run --repo borderproof --job lint -- make lint"`
 	Statusline struct {
-		Profile string `arg:"" optional:"" help:"Optional Claude profile name (defaults to SB_ACTIVE_ACCOUNT, matching CLAUDE_CONFIG_DIR, or plain)."`
+		Profile string `arg:"" optional:"" help:"Optional Claude profile name (defaults to SB_ACTIVE_ACCOUNT or the profile matching CLAUDE_CONFIG_DIR; if neither resolves nothing is recorded and it exits 0)."`
 	} `cmd:"" help:"Read Claude Code statusLine JSON from stdin and record normalized rate-limit snapshots."`
 }
 type App struct {
@@ -216,8 +216,8 @@ parsedVersion:
 	background := context.Background()
 	if name == "schema" {
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
-			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts + 1 (claude/plain)", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
-			"entry_keys": map[string]string{"tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only; claude/plain login only), Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
+			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
+			"entry_keys": map[string]string{"tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only; login only), Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
 		}, "cooldown_contract": cooldownContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "mcp" {
@@ -661,7 +661,7 @@ func (a *App) recordStatusline(c CLI) int {
 	if err != nil {
 		return a.fail(1, "cannot read statusline input")
 	}
-	profile := "plain"
+	profile := ""
 	if c.Account != "" {
 		reg, err := a.registry(c)
 		if err != nil {
@@ -677,12 +677,15 @@ func (a *App) recordStatusline(c CLI) int {
 		if err != nil {
 			return a.fail(2, err.Error())
 		}
-		if _, ok := reg.Lookup(provider.Account{Tool: "claude", Profile: c.Statusline.Profile}); !ok && c.Statusline.Profile != "plain" {
+		if _, ok := reg.Lookup(provider.Account{Tool: "claude", Profile: c.Statusline.Profile}); !ok {
 			return a.fail(2, "unknown claude profile")
 		}
 		profile = c.Statusline.Profile
 	} else if active := a.value("SB_ACTIVE_ACCOUNT"); strings.HasPrefix(active, "claude/") {
 		profile = strings.TrimPrefix(active, "claude/")
+		if profile == "plain" {
+			profile = ""
+		}
 	} else if cfgDir := a.value("CLAUDE_CONFIG_DIR"); cfgDir != "" {
 		if reg, err := a.registry(c); err == nil {
 			for _, spec := range reg {
@@ -692,6 +695,11 @@ func (a *App) recordStatusline(c CLI) int {
 				}
 			}
 		}
+	}
+	if profile == "" {
+		// No named profile resolves (e.g. a plain interactive session): a status
+		// line must never fail, so record nothing and succeed.
+		return 0
 	}
 	data, err := usage.ParseStatusline(raw, time.Now())
 	if err != nil {

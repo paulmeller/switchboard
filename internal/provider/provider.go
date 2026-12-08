@@ -37,7 +37,7 @@ var profileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 // Whether a profile is configured is decided by a Registry.
 func (a Account) Valid() bool {
 	if a.Tool == "claude" && a.Profile == "plain" {
-		return false
+		return false // claude has no implicit profile; use a named one
 	}
 	return (a.Tool == "claude" || a.Tool == "codex" || a.Tool == "agy" || a.Tool == "grok") && profileName.MatchString(a.Profile)
 }

@@ -95,14 +95,14 @@ func TestAgySourceEnvAndCollect(t *testing.T) {
 		t.Fatal("agy timeout")
 	}
 	report, code := Collect(context.Background(), src, reg, time.Millisecond*500, time.Now())
-	if len(report.Accounts) != 8 {
+	if len(report.Accounts) != 7 {
 		t.Fatal("row count must be 6 + configured agy accounts")
 	}
 	work, second := report.Accounts[4], report.Accounts[5]
 	if code != 0 || work.Tool != "agy" || work.Profile != "work" || second.Profile != "second" || *second.Account != "Antigravity (second)" || *work.Account != "Antigravity (work)" || work.Plan != nil {
 		t.Fatal("agy rows")
 	}
-	if report.Accounts[6].Tool != "grok" || report.Accounts[7].Profile != "plain" {
+	if report.Accounts[6].Tool != "grok" {
 		t.Fatal("trailing rows")
 	}
 	if work.WeeklyUsedPct == nil || *work.WeeklyUsedPct != 50.29 || work.Source == nil || work.Error != nil || work.Extra["quota_pool"] != nil {
@@ -122,7 +122,7 @@ func TestAgySourceEnvAndCollect(t *testing.T) {
 
 func TestAgyRowsDefaultAndPool(t *testing.T) {
 	rows := Rows(provider.NewRegistry(nil))
-	if len(rows) != 7 || rows[4].Tool != "agy" || rows[4].Profile != "personal" || *rows[4].Account != "Antigravity" || len(rows[4].Extra) != 0 {
+	if len(rows) != 6 || rows[4].Tool != "agy" || rows[4].Profile != "personal" || *rows[4].Account != "Antigravity" || len(rows[4].Extra) != 0 {
 		t.Fatal("implicit default row")
 	}
 	now := time.Now()

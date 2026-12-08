@@ -436,3 +436,44 @@ func TestStatuslineCommand(t *testing.T) {
 		t.Fatalf("expected silent no-op for payload without rate_limits")
 	}
 }
+
+func TestStatuslineRequiresNamedProfile(t *testing.T) {
+	payload := `{"rate_limits":{"five_hour":{"used_percentage":1,"resets_at":1800000100}}}`
+	for _, env := range [][]string{nil, {"SB_ACTIVE_ACCOUNT=claude/plain"}, {"SB_ACTIVE_ACCOUNT=codex/work"}} {
+		home := t.TempDir()
+		var out, diag bytes.Buffer
+		a := App{In: strings.NewReader(payload), Out: &out, Err: &diag, Home: home, Env: env}
+		if code := a.Run([]string{"statusline"}); code != 0 || diag.Len() != 0 || out.Len() != 0 {
+			t.Fatalf("env %v: code %d diag %q", env, code, diag.String())
+		}
+		if entries, _ := os.ReadDir(usage.SnapshotDir(home, "")); len(entries) != 0 {
+			t.Fatal("snapshot written without a named profile")
+		}
+	}
+	var out, diag bytes.Buffer
+	a := App{In: strings.NewReader(payload), Out: &out, Err: &diag, Home: t.TempDir(), Env: nil}
+	if a.Run([]string{"statusline", "plain"}) != 2 {
+		t.Fatal("explicit plain profile accepted")
+	}
+}
+
+func TestStatusAndUsageListOnlyNamedClaudeProfiles(t *testing.T) {
+	for _, cmdName := range []string{"status", "usage"} {
+		var out, diag bytes.Buffer
+		a := App{Home: t.TempDir(), Env: []string{"SB_CONFIG=" + filepath.Join(t.TempDir(), "none.toml")}, Out: &out, Err: &diag, Probe: &fakeProbe{signed: true}, UsageSource: usage.Unsupported{}}
+		a.Run([]string{cmdName, "--json"})
+		var rep struct{ Accounts []map[string]any }
+		if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+			t.Fatal(cmdName, err, out.String())
+		}
+		var claude []string
+		for _, r := range rep.Accounts {
+			if r["tool"] == "claude" {
+				claude = append(claude, r["profile"].(string))
+			}
+		}
+		if !reflect.DeepEqual(claude, []string{"work", "personal"}) {
+			t.Fatal(cmdName, "claude profiles", claude)
+		}
+	}
+}
