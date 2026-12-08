@@ -9,17 +9,17 @@ Use Kong, `cmd/sb` and `internal/`, colocated tests, gofumpt/goimports. Data to 
 ## Launcher behavior
 Launchers default to `work` when no profile is given, consume `work`/`personal` if present, forward all remaining argv unchanged, resolve the real executable on PATH, then exec.
 * `sb claude [work|personal] [-- args]`: work CLAUDE_OAUTH_TOKEN_1 or personal CLAUDE_OAUTH_TOKEN_2 maps to CLAUDE_CODE_OAUTH_TOKEN; ANTHROPIC_API_KEY must be absent. Missing token fails without printing it. Other env/argv preserved. On macOS ~/.zshrc exports these env vars from Keychain services claude-oauth-work / claude-oauth-personal; doctor may check presence but never output a value. No new direct secret extraction.
-* `sb codex [work|personal] [-- args]`: CODEX_HOME is ~/.codex or ~/.codex-personal, mkdir -p if needed, then syscall.Exec. Never inspect auth files. Note existing codex-as currently omits mkdir; this requested improvement is intentional. Explicit family commands balance within that family using status, cooldowns and usage, without a classifier or family fallback. Only an explicit --account tool/profile flag (validated to match the family) or positional work/personal selector pins and bypasses status/usage/cooldown checks. SB_ACCOUNT and TOML pin apply only to task routing.
+* `sb codex [work|personal] [-- args]`: CODEX_HOME is ~/.codex or ~/.codex-personal, mkdir -p if needed, then run codex as a child. Never inspect auth files. Note existing codex-as currently omits mkdir; this requested improvement is intentional. Explicit family commands balance within that family using status, cooldowns and usage, without a classifier or family fallback. Only an explicit --account tool/profile flag (validated to match the family) or positional work/personal selector pins and bypasses status/usage/cooldown checks. SB_ACCOUNT and TOML pin apply only to task routing.
 * `sb agy [<profile>] [-- args]` (Antigravity): every Antigravity account execs the genuine `agy` found on PATH. Accounts come from config `[[tool_accounts]]` entries (`id = "agy/<profile>"`, required safe `label`, optional `home`, optional `quota_pool`); with none configured there is one implicit `agy/personal` (label "Antigravity", no home, no pool). No Antigravity account is hard-coded beyond that default. An account without `home` leaves the process environment and HOME unchanged. An account with `home` mirrors the isolated-profile launcher: HOME = that directory (absolute, or `~/` relative to the process home), AGY_REAL_HOME = original HOME unless already set, XDG_CONFIG_HOME/XDG_DATA_HOME/XDG_CACHE_HOME/XDG_STATE_HOME under it (`.config`, `.local/share`, `.cache`, `.local/state`), umask 077 at exec. sb never creates, reads or copies profile/credential files. A positional configured profile or `--account agy/<profile>` pins exactly as for claude/codex; `sb agy` alone balances the auto-eligible accounts (see shared quota pools). Routed tasks launch `agy --prompt-interactive "<task>"`.
 * Shared quota pools: accounts with the same non-empty `quota_pool` share one allowance. Automatic selection (unpinned `sb agy`, routed tasks) considers only the pool representative, the first configured member; other members are used only when pinned. A representative at or over `usage_exhausted_pct` on any known window is excluded rather than replaced by another member, so selection falls through to other accounts/families, or exits 3 for `sb agy` with no other auto-eligible account. Different pools and unpooled accounts are independent. Unknown usage keeps a representative eligible.
 * Tests must inspect child argv/env using fake binaries/executor; only variable names or booleans in proof.
 
 ## Status and diagnostics
-`sb status [--json|--plain]`: the four Claude/Codex launch accounts plus every configured (or implicit) Antigravity account, login state from genuine `claude auth status --json` and `codex login status`, using each mapped environment. Antigravity status runs no subprocess: `agy` must be on PATH and login is the existence (stat only, never opened) of `<account HOME>/.gemini/antigravity-cli/antigravity-oauth-token`; a present marker can still be an expired sign-in. Bounded timeouts. Never run inference to discover login, and never relay raw command output/errors. Logged-in is NOT a remaining-credit claim.
+`sb status [--json|--plain]` (see Automatic cooldowns for its cooldown fields): the four Claude/Codex launch accounts plus every configured (or implicit) Antigravity account, login state from genuine `claude auth status --json` and `codex login status`, using each mapped environment. Antigravity status runs no subprocess: `agy` must be on PATH and login is the existence (stat only, never opened) of `<account HOME>/.gemini/antigravity-cli/antigravity-oauth-token`; a present marker can still be an expired sign-in. Bounded timeouts. Never run inference to discover login, and never relay raw command output/errors. Logged-in is NOT a remaining-credit claim.
 `sb doctor`: binary PATH presence (claude, codex, agy), env/Keychain presence only, Codex dirs and Antigravity account HOME dirs, actionable fixes. No automatic installation, login, config writes, or secret printing.
 
 ## Automatic routing
-`sb "<task>"` and `sb run "<task>"`, global flags accepted including `sb --dry-run "fix a flaky test"`. Rules from config select deterministically and print pick + reason. Skip signed-out and cooldown accounts. Without dry-run, launch chosen real tool with task as its prompt. `--dry-run` must neither launch a task nor write cooldown/usage-cache state or create homes; a local decision-log append is the intentional exception unless `--no-log`. Launch accounts: built-in claude/work, claude/personal, codex/work, codex/personal, plus Antigravity accounts from `[[tool_accounts]]` (default agy/personal); sample TOML. Flags > env > user config > built-in defaults; document supported overrides. Config: $XDG_CONFIG_HOME/switchboard/config.toml else ~/.config/switchboard/config.toml. State: $XDG_STATE_HOME/switchboard else ~/.local/state/switchboard. Restrictive atomic state writes. No credential values in state. Local 429 cooldowns must be supported honestly: exec cannot observe child output/exit after replacement, so implement a documented explicit local cooldown-report command or state input rather than pretending automatic child failure tracking. No proxy/supervisor for tasks.
+`sb "<task>"` and `sb run "<task>"`, global flags accepted including `sb --dry-run "fix a flaky test"`. Rules from config select deterministically and print pick + reason. Skip signed-out and cooldown accounts. Without dry-run, launch chosen real tool with task as its prompt. `--dry-run` must neither launch a task nor write cooldown/usage-cache state or create homes; a local decision-log append is the intentional exception unless `--no-log`. Launch accounts: built-in claude/work, claude/personal, codex/work, codex/personal, plus Antigravity accounts from `[[tool_accounts]]` (default agy/personal); sample TOML. Flags > env > user config > built-in defaults; document supported overrides. Config: $XDG_CONFIG_HOME/switchboard/config.toml else ~/.config/switchboard/config.toml. State: $XDG_STATE_HOME/switchboard else ~/.local/state/switchboard. Restrictive atomic state writes. No credential values in state. Local cooldowns are set automatically after a launch hits a limit (see Automatic cooldowns) and can be reported or cleared by hand with `sb cooldown`. sb starts the genuine CLI as a child and waits for it. No proxy or background supervisor.
 
 ## Optional Classifier
 Classifier interface, deterministic rules and optional Jev adapter. Config TOML
@@ -99,7 +99,48 @@ Claude rows get 15 seconds in usage and routing (10 for `/usage`). On failure th
 ## Verification / delivery
 Tests cover argv/env parity, defaults, failures, output modes, usage-only command allowlist/no task execution, full-row schema (6 + configured Antigravity accounts), timeout/partial/all-failure, cached-only provenance, no secret reflection, routing precedence/eligibility, cooldowns and fake Jev. Run make ci, build Linux, cross-compile `GOOS=darwin GOARCH=arm64 go build ./cmd/sb`. Live coordinator checks: launch-account status (report failures honestly), codex personal -- --version and -- login status; claude work -- --version; dry-run task pick+reason; sb usage --json validated via jq; exact-value and pattern secret scan of all captured outputs, never print matching secret. No inference in verification.
 
-Later work only: sticky sessions, automatic cooldown discovery where safe, CC-Router-inspired quota controls. No proxy.
+Later work only: sticky sessions, CC-Router-inspired quota controls. No proxy.
+
+## Automatic cooldowns
+
+When a launch hits a rate or usage limit, sb puts that account (only) on a local
+cooldown. `[cooldown]` TOML: `auto` (bool, default true) and `default` (positive
+duration up to 720h, default "1h"); unknown keys fail with exit 2. sb's exit
+status stays the child's. `--dry-run` never writes cooldown state.
+
+Captured launches are headless runs (`sb exec`, MCP `sb_exec`) and any launch
+whose stdout is not a terminal. Child stdout and stderr stream through unchanged
+(through pipes), and the last 64 KiB of each is held in memory for detection
+only: never written to disk, state or logs. Detection (`internal/limits`) is per
+tool, anchored to the CLI's own message shapes in the last 40 non-empty lines,
+and requires a non-zero exit, except agy's exit-0 `[agy] print timeout` case.
+Sources for each pattern are recorded beside it in code. A failed captured run
+with no recognized message (not one ended by a signal) gets the usage check
+below, since a CLI may fail on a limit without printing it.
+
+Terminal launches (stdout is a terminal) are never piped. After the child exits,
+sb reads that one account's read-only usage and cools it down only if a known
+primary window (weekly or five-hour) is 100% used. This applies to claude (needs
+a live /usage config directory or statusline snapshot), codex and agy (primary
+pool only). Grok has no verified quota source, so its terminal runs are not
+covered. A lone `--version`, `--help` or `-h` argument skips detection.
+
+Until is the first of: (a) the future reset printed by the CLI; (b) the latest
+future reset among the account's 100% windows (for a printed usage limit, windows
+at or over `usage_exhausted_pct`), from a fresh usage-cache row that shows a 100%
+window, else a read bounded by the usage per-row timeouts; (c) `default`. Capped
+at now+720h. An automatic cooldown never shortens an existing one. One stderr line
+reports a new cooldown, in Australia/Sydney time.
+
+`cooldowns.json` keeps its format (account id to time). The 0600 sidecar
+`cooldown-meta.json` holds per account only until, kind
+(rate_limit/usage_limit/manual), source (`<tool> output`, `live usage`,
+`default`, `manual`) and set_by (auto/manual); an entry whose until differs from
+the state is ignored. Writes are atomic under a lock file. `sb status` JSON adds
+nullable cooldown_until (RFC3339 Australia/Sydney), cooldown_kind,
+cooldown_source and cooldown_set_by; plain/human rows add a fifth column (`-`
+when none). `sb cooldown <account> [--duration D]` records set_by=manual and
+replaces any cooldown; `--clear` removes it (not combinable with --duration).
 
 ## Family and account selection update
 Rules/defaults prefer families, ignoring legacy profile suffixes. Bare claude/codex/agy
@@ -177,10 +218,9 @@ Explicit launches have an empty task (null when redacted) and hash empty task by
 Failed selection attempts have empty family/account and no implicit label.
 Successful dry-run/classify JSON includes id only when the log append succeeded.
 
-Log real launches before syscall.Exec, never fork/wait. Exec cannot observe the
-replacement CLI's exit/duration; exit_code and duration_ms are always null,
-including pre-exec failures. Dry-run/classify also use null for both. An attempted
-launch record does not prove execution or success. Logging is the only dry-run
+Real launches run the CLI as a child and are logged after it exits, with its
+exit_code and duration_ms (a launch failure records exit 1). Dry-run/classify use
+null for both. CLI output is never logged. Logging is the only dry-run
 write exception: no homes, cooldown or usage-cache writes.
 
 sb feedback <id|last> requires --ok or --family/--account correction. last is the

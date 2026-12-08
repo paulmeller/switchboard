@@ -74,6 +74,21 @@ func Cached(ctx context.Context, source usage.Source, path string, rows []usage.
 	return out
 }
 
+// Fresh returns an account's cached usage row if it is younger than ttl.
+func Fresh(path, tool, profile string, ttl time.Duration, now time.Time) (usage.Row, bool) {
+	entries := []cachedRow{}
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &entries) != nil {
+		return usage.Row{}, false
+	}
+	for _, e := range entries {
+		if e.Tool == tool && e.Profile == profile && !e.At.After(now) && now.Sub(e.At) < ttl && validCache(e) {
+			return usage.Row{Tool: tool, Profile: profile, WeeklyUsedPct: e.Weekly, WeeklyResetsAt: e.WeeklyReset, FiveHourUsedPct: e.Five, FiveHourResetsAt: e.FiveReset}, true
+		}
+	}
+	return usage.Row{}, false
+}
+
 func validCache(e cachedRow) bool {
 	for _, v := range []*float64{e.Weekly, e.Five} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 || *v > 100) {

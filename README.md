@@ -230,11 +230,67 @@ apart; mutating calls are never retried.
    - `sb mcp` runs a stdio MCP server exposing `sb_route`, `sb_exec`,
      `sb_status`, `sb_usage`, and `sb_cooldown` for `grokbot` (add
      `command = "sb"`, `args = ["mcp"]` to your MCP config).
-5. **Cooldowns:** `sb` waits for the child process and forwards its exit code
-   without inspecting tool output. Report rate limits explicitly:
-   ```sh
-   sb cooldown codex/work --duration 1h
-   ```
+5. **Cooldowns:** cooled accounts are skipped by automatic selection. `sb` sets
+   them itself when a launch hits a limit (below).
+
+## Automatic cooldowns
+
+When a CLI launched by `sb` hits a rate or usage limit, that account is put on
+cooldown until it resets, and `sb` says so on stderr:
+
+```
+sb: claude/work hit its usage limit; cooldown until 15:00 AEDT (from claude output)
+```
+
+`sb` still exits with the CLI's own status. Nothing the CLI printed is stored.
+
+**Headless or piped runs** (`sb exec`, MCP `sb_exec`, or any launch whose stdout
+is not a terminal): output streams through as usual while the last 64 KiB of each
+stream is checked in memory. The child writes to a pipe, so it may drop colours.
+These messages are recognised, only on a failed run:
+
+| Tool | Detected | Reset read from the message |
+|---|---|---|
+| `claude` | "You've hit your … limit · resets …", "… limit reached ∙ resets …", "Claude AI usage limit reached\|epoch", API 429, JSON/stream-json equivalents | yes |
+| `codex` | `ERROR:` usage limit, out of credits, spend cap, quota exceeded, 429 retry limit, `--json` equivalents | "try again at/in …" |
+| `agy` | `RESOURCE_EXHAUSTED` 429, "Individual quota reached", `AGY_ERROR` (also exit 0 after a print timeout) | "Resets in …" |
+| `grok` | plan/team rate limit, free usage limit, weekly limit, API 429 | rarely printed |
+
+If a failed run prints nothing recognisable, `sb` also checks the account's usage
+(as below), because `claude -p` can fail on a limit without saying why.
+
+**Interactive runs** (a terminal): `sb` does not touch the terminal or read the
+session. After the CLI exits it reads that account's usage (the same zero-token
+sources as `sb usage`) and cools it down only if a weekly or five-hour window is
+**100%** used. This can take a few seconds, up to the usage timeouts.
+- `claude` needs a live `/usage` directory (`config_dir`, or
+  `~/.local/share/claude-usage/{work,personal}`) or a statusline snapshot.
+- `agy` checks the primary (Gemini) windows only.
+- `grok` has **no** usage source, so interactive Grok limits are not detected.
+- A short-lived per-minute rate limit is not visible this way.
+
+**Until when:** the reset the CLI printed; else the reset of the fully used usage
+window; else the configured default. At most 720h, and an automatic cooldown never
+shortens an existing one.
+
+A limit on one model (for example an Opus or Fable weekly limit) cools down the
+whole account, because `sb` does not choose models. Clear it if you want to keep
+using another model.
+
+```toml
+[cooldown]
+auto = true       # false: never set cooldowns automatically
+default = "1h"    # used when no reset time is known
+```
+
+```sh
+sb status                                 # shows until when, and why
+sb cooldown codex/work --duration 1h      # set one by hand
+sb cooldown codex/work --clear            # remove it (--dry-run previews)
+```
+
+CLI wording changes between releases; an unrecognised message simply means no
+automatic cooldown from output.
 
 ## Decision Log & Calibration
 
