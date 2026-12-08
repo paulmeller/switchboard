@@ -510,3 +510,49 @@ func TestDemoHandoff(t *testing.T) {
 		t.Fatal("cooldown missing")
 	}
 }
+
+func TestImmediateLimitRetryAndLaunchNotice(t *testing.T) {
+	t.Run("exec retries original prompt", func(t *testing.T) {
+		r := newHandoffRig(t, "[handoff]\ncodex_account_hop = true", "codex/work")
+		r.exec(0, "codex/work codex/personal", "exec", "original prompt")
+		if got := r.received("codex/personal", "prompt"); got != "original prompt" {
+			t.Fatal(got)
+		}
+		if strings.Count(r.diag.String(), "sb: using codex/work") != 1 || r.out.String() != "done by codex/personal\n" {
+			t.Fatal(r.diag.String(), r.out.String())
+		}
+	})
+	for _, tc := range []struct {
+		name, config, limited string
+		args                  []string
+		code                  int
+		runs                  string
+	}{
+		{"retry", "[handoff]\ncodex_account_hop = true", "codex/work", []string{"codex", "exec", "prompt"}, 0, "codex/work codex/personal"},
+		{"positional pin", "[handoff]\ncodex_account_hop = true", "codex/personal", []string{"codex", "personal", "exec", "prompt"}, 1, "codex/personal"},
+		{"flag pin", "[handoff]\ncodex_account_hop = true", "codex/work", []string{"--account", "codex/work", "codex", "exec", "prompt"}, 1, "codex/work"},
+		{"hop disabled", "", "codex/work", []string{"codex", "exec", "prompt"}, 1, "codex/work"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newHandoffRig(t, tc.config, tc.limited, "FAKE_CONSUME_STDIN=1")
+			r.app.In = strings.NewReader("piped input")
+			r.exec(tc.code, tc.runs, tc.args...)
+			if strings.Count(r.diag.String(), "sb: using ") != 1 {
+				t.Fatal(r.diag.String())
+			}
+			if until, _ := r.cooldown(tc.limited); until.IsZero() {
+				t.Fatal("missing cooldown")
+			}
+			if tc.code == 0 && (r.received("codex/personal", "prompt") != "prompt" || r.received("codex/personal", "stdin") != "") {
+				t.Fatal("retry arguments or stdin")
+			}
+		})
+	}
+	t.Run("family output prevents retry", func(t *testing.T) {
+		r := newHandoffRig(t, "[handoff]\ncodex_account_hop = true", "codex/work", "FAKE_WORK=progress")
+		r.exec(1, "codex/work", "codex", "exec", "prompt")
+		if r.out.String() != "progress\n" {
+			t.Fatal(r.out.String())
+		}
+	})
+}

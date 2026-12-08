@@ -51,19 +51,25 @@ Pinning:
   configured profile, which is the pin).
 - Pinned runs never hand off.
 
-`sb status` (`--plain` gives the same) has tab-separated tool, profile, login
-(`signed-in`, `signed-out`, `unknown`), diagnostic (`-` if none), and cooldown
-(`-` or `cooldown until ...`) columns. JSON has `accounts[]` with `login_ok`,
-`error`, `cooldown_until`, `cooldown_kind`, `cooldown_source`, and
-`cooldown_set_by`. Login status does not imply usable credits.
+`sb status` and `sb usage` default to human tables. Never parse their aligned
+spacing or wording: agents and scripts must use `--json` (stable fields) or
+`--plain` (stable tab-separated rows). Status table columns are Tool, Account,
+Login, Cooldown, Domain and Note. Login status does not imply usable credits.
+Plain status rows contain tool, profile, login, diagnostic, cooldown and
+`domain=<domain>` (or `domain=null`). JSON `accounts[]` includes `login_ok`,
+`error`, `cooldown_until`, `cooldown_kind`, `cooldown_source`, and `cooldown_set_by`.
 
-`sb usage` (`--plain` gives the same) rows have tool, profile, `weekly=<pct>`,
-`five_hour=<pct>`, and status. JSON `accounts[]` includes `weekly_used_pct`,
-`five_hour_used_pct`, `weekly_resets_at`, `five_hour_resets_at`, `login_ok`,
-`error`, `source`, and `extra`. Null means unknown, not zero. Sources include
-read-only live usage and cached snapshots; unavailable data stays null. Grok CLI
-can't report plan usage headlessly. Claude Ultra may show
-`five_hour=none (Ultra)`.
+Usage table columns are Tool, Account, Used this week, Used 5h, Status, Last read,
+Domain and Note. Percentages are used; unknown values show `-`. A stale last-good
+reading retains its values and shows its time in Last read. Status is available,
+exhausted, cooldown or unavailable; cooldown takes precedence over exhaustion,
+stale readings, and errors. Plain rows retain `weekly=used:<pct>`,
+`five_hour=used:<pct>` and `domain=<domain>` labels (or `null`), with
+`five_hour=none (Ultra)` for no 5-hour window. JSON `accounts[]` includes
+`weekly_used_pct`, `five_hour_used_pct`, `weekly_resets_at`,
+`five_hour_resets_at`, `login_ok`, `error`, `source`, and `extra`. Null means
+unknown, not zero. Sources include read-only live usage and cached snapshots;
+unavailable data stays null. Grok CLI can't report plan usage headlessly.
 
 ACP clients such as Zed can use sb as an agent; each prompt is a routed `sb exec`
 run and replies stream as `agent_message_chunk` text. In Zed `settings.json`:
@@ -78,7 +84,7 @@ permissions.
 
 When a launched CLI hits a rate or usage limit, sb sets a cooldown and skips
 cooled accounts for automatic selection. An `sb exec` job can continue on the
-next account with a briefing (default `max_handoffs = 2`). With
+next account with a briefing (default `max_handoffs = 2`). If a headless launch fails on a limit before stdout, it retries the original prompt without a briefing; unpinned non-TTY family launches also retry. Each launch starts with `sb: using <tool>/<profile>` on stderr. With
 `[handoff] codex_account_hop = false` (default), while the first configured
 Codex account (primary, `codex/work` by default) is cooled or exhausted at
 `usage_exhausted_pct` (default 95), no Codex account is automatically picked

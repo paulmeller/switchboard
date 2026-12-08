@@ -1,0 +1,71 @@
+{
+  "accounts": [
+    {
+      "cooldown_kind": null,
+      "cooldown_set_by": null,
+      "cooldown_source": null,
+      "cooldown_until": "2099-01-01T11:00:00+11:00",
+      "email_domain": null,
+      "error": null,
+      "login_ok": true,
+      "profile": "work",
+      "tool": "claude"
+    },
+    {
+      "cooldown_kind": null,
+      "cooldown_set_by": null,
+      "cooldown_source": null,
+      "cooldown_until": null,
+      "email_domain": null,
+      "error": null,
+      "login_ok": true,
+      "profile": "personal",
+      "tool": "claude"
+    },
+    {
+      "cooldown_kind": null,
+      "cooldown_set_by": null,
+      "cooldown_source": null,
+      "cooldown_until": null,
+      "email_domain": null,
+      "error": null,
+      "login_ok": true,
+      "profile": "work",
+      "tool": "codex"
+    },
+    {
+      "cooldown_kind": null,
+      "cooldown_set_by": null,
+      "cooldown_source": null,
+      "cooldown_until": null,
+      "email_domain": null,
+      "error": null,
+      "login_ok": true,
+      "profile": "personal",
+      "tool": "codex"
+    },
+    {
+      "cooldown_kind": null,
+      "cooldown_set_by": null,
+      "cooldown_source": null,
+      "cooldown_until": null,
+      "email_domain": null,
+      "error": null,
+      "login_ok": true,
+      "profile": "personal",
+      "tool": "agy"
+    },
+    {
+      "cooldown_kind": null,
+      "cooldown_set_by": null,
+      "cooldown_source": null,
+      "cooldown_until": null,
+      "email_domain": null,
+      "error": null,
+      "login_ok": true,
+      "profile": "cli",
+      "tool": "grok"
+    }
+  ],
+  "notice": "Login status does not imply usable credits."
+}

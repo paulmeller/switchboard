@@ -413,7 +413,7 @@ func TestCooldownClear(t *testing.T) {
 	if r.run("cooldown", "codex/work", "--clear") != 0 || !strings.Contains(r.out.String(), "no cooldown to clear") {
 		t.Fatal(r.out.String())
 	}
-	if r.run("--plain", "status") != 0 || !strings.Contains(r.out.String(), "claude\twork\tsigned-in\t-\tcooldown until ") || !strings.Contains(r.out.String(), "(manual)") || !strings.Contains(r.out.String(), "codex\twork\tsigned-in\t-\t-\n") {
+	if r.run("--plain", "status") != 0 || !strings.Contains(r.out.String(), "claude\twork\tsigned-in\t-\tcooldown until ") || !strings.Contains(r.out.String(), "(manual)") || !strings.Contains(r.out.String(), "codex\twork\tsigned-in\t-\t-\tdomain=null\n") {
 		t.Fatal(r.out.String())
 	}
 }

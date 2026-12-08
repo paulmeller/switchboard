@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -118,14 +119,75 @@ func TestUsageTextShowsNoFiveHourLimit(t *testing.T) {
 	}
 	var out, diag bytes.Buffer
 	a := App{Home: home, Out: &out, Err: &diag, UsageSource: usage.Sources{"claude": usage.Claude{Runner: claudeUsageRunner{}, Home: home}}}
-	if code := a.Run([]string{"usage"}); code != 0 {
+	if code := a.Run([]string{"--plain", "usage"}); code != 0 {
 		t.Fatal(code, diag.String())
 	}
-	if !strings.Contains(out.String(), "claude\twork\tweekly=57%\tfive_hour=none (Ultra)\tavailable\n") {
+	if !strings.Contains(out.String(), "claude\twork\tweekly=used:57%\tfive_hour=none (Ultra)\tavailable\tdomain=null\n") {
 		t.Fatal(out.String())
 	}
 	out.Reset()
 	if code := a.Run([]string{"--json", "usage"}); code != 0 || !strings.Contains(out.String(), `"five_hour_used_pct":null`) {
 		t.Fatal("JSON keys stay nullable", out.String())
 	}
+}
+
+// percentageUsageRunner supplies provider replies through the real usage adapters.
+type percentageUsageRunner struct{}
+
+func (percentageUsageRunner) Read(_ context.Context, op usage.Operation, _ []string) ([]byte, error) {
+	switch op {
+	case usage.ClaudeUsage:
+		return []byte(`{"is_error":false,"num_turns":0,"result":"Current week (all models): 96% used · resets Dec 9, 10am (Australia/Sydney)"}`), nil
+	case usage.CodexLimits:
+		return []byte(`{"rateLimits":{"secondary":{"usedPercent":23,"windowDurationMins":10080},"primary":{"usedPercent":46,"windowDurationMins":300}}}`), nil
+	default:
+		return nil, errors.New("unexpected operation")
+	}
+}
+
+func TestUsagePercentagesAreUsedNotLeft(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".local", "share", "claude-usage", "work"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner := percentageUsageRunner{}
+	var out, diag bytes.Buffer
+	a := App{Home: home, Out: &out, Err: &diag, UsageSource: usage.Sources{
+		"claude": usage.Claude{Runner: runner, Home: home},
+		"codex":  usage.Codex{Runner: runner, Home: home},
+	}}
+	if code := a.Run([]string{"--plain", "usage"}); code != 0 {
+		t.Fatal(code, diag.String())
+	}
+	for _, want := range []string{
+		"claude\twork\tweekly=used:96%\tfive_hour=none (Ultra)\texhausted\t",
+		"codex\twork\tweekly=used:23%\tfive_hour=used:46%\t",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in %s", want, out.String())
+		}
+	}
+	out.Reset()
+	if code := a.Run([]string{"--json", "usage"}); code != 0 {
+		t.Fatal(code, diag.String())
+	}
+	var report struct {
+		Accounts []struct {
+			Tool    string   `json:"tool"`
+			Profile string   `json:"profile"`
+			Weekly  *float64 `json:"weekly_used_pct"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range report.Accounts {
+		if row.Tool == "claude" && row.Profile == "work" {
+			if row.Weekly == nil || *row.Weekly != 96 {
+				t.Fatal("Claude weekly percentage", row.Weekly)
+			}
+			return
+		}
+	}
+	t.Fatal("missing Claude work row")
 }

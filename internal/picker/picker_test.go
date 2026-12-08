@@ -48,11 +48,6 @@ func TestRanking(t *testing.T) {
 		{"equal windows bind sooner weekly", usage.Row{WeeklyUsedPct: ptr(70.), WeeklyResetsAt: reset(time.Hour), FiveHourUsedPct: ptr(70.), FiveHourResetsAt: reset(7 * time.Hour)}, usage.Row{WeeklyUsedPct: ptr(13.)}, "work", "expiring soon: resets 09:00 AEDT, 30% left"},
 		{"equal windows bind known reset", usage.Row{WeeklyUsedPct: ptr(70.), FiveHourUsedPct: ptr(70.), FiveHourResetsAt: reset(time.Hour)}, usage.Row{WeeklyUsedPct: ptr(13.)}, "work", "expiring soon: resets 09:00 AEDT, 30% left"},
 		{"harvest tie work before personal", usage.Row{WeeklyUsedPct: ptr(70.), WeeklyResetsAt: reset(time.Hour)}, usage.Row{WeeklyUsedPct: ptr(13.), WeeklyResetsAt: reset(time.Hour)}, "work", "expiring soon: resets 09:00 AEDT, 30% left"},
-		{"all exhausted reset", usage.Row{WeeklyUsedPct: ptr(95.), WeeklyResetsAt: reset(time.Hour), FiveHourUsedPct: ptr(10.), FiveHourResetsAt: reset(0)}, usage.Row{FiveHourUsedPct: ptr(100.), FiveHourResetsAt: reset(time.Minute)}, "work", "all exhausted; most headroom: 5% left"},
-		{"all exhausted most headroom", usage.Row{WeeklyUsedPct: ptr(97.), WeeklyResetsAt: reset(time.Minute)}, usage.Row{WeeklyUsedPct: ptr(95.)}, "personal", "all exhausted; most headroom: 5% left"},
-		{"both fully used reset", usage.Row{WeeklyUsedPct: ptr(100.), WeeklyResetsAt: reset(time.Hour), FiveHourUsedPct: ptr(10.), FiveHourResetsAt: reset(0)}, usage.Row{FiveHourUsedPct: ptr(100.), FiveHourResetsAt: reset(time.Minute)}, "personal", "all fully used; soonest reset 08:01 AEDT"},
-		{"fully used missing reset last", usage.Row{WeeklyUsedPct: ptr(100.)}, usage.Row{FiveHourUsedPct: ptr(100.), FiveHourResetsAt: reset(time.Minute)}, "personal", "all fully used; soonest reset 08:01 AEDT"},
-		{"fully used tie", usage.Row{WeeklyUsedPct: ptr(100.)}, usage.Row{WeeklyUsedPct: ptr(100.)}, "work", "all exhausted; reset unknown"},
 		{"stable tie", usage.Row{WeeklyUsedPct: ptr(40.)}, usage.Row{WeeklyUsedPct: ptr(40.)}, "work", "most headroom: 60% left"},
 		{"non harvest resets do not break headroom tie", usage.Row{WeeklyUsedPct: ptr(40.)}, usage.Row{WeeklyUsedPct: ptr(40.), WeeklyResetsAt: reset(48 * time.Hour)}, "work", "most headroom: 60% left"},
 	} {
@@ -231,7 +226,7 @@ func TestSharedQuotaPools(t *testing.T) {
 		{"fully used pool exits", signed("agy/work", "agy/second"), []usage.Row{row("work", 100), row("second", 0)}, []string{"agy"}, ""},
 		// Exhausted pool falls through to an independent pool or unpooled account.
 		{"other pool independent", signed(), []usage.Row{row("work", 97), row("second", 0), row("third", 50), row("solo", 80)}, []string{"agy"}, "agy/third"},
-		{"unpooled independent", signed("agy/work", "agy/second", "agy/solo"), []usage.Row{row("work", 99), row("second", 0), row("solo", 96)}, []string{"agy"}, "agy/solo"},
+		{"unpooled independent", signed("agy/work", "agy/second", "agy/solo"), []usage.Row{row("work", 99), row("second", 0), row("solo", 96)}, []string{"agy"}, ""},
 		{"pools compete on headroom", signed(), []usage.Row{row("work", 10), row("second", 90), row("third", 50), row("solo", 80)}, []string{"agy"}, "agy/work"},
 		// Secondary signed in alone is not eligible automatically.
 		{"secondary alone", signed("agy/second"), []usage.Row{row("second", 0)}, []string{"agy"}, ""},
@@ -274,5 +269,19 @@ func TestNoFiveHourWindowIsNotPenalised(t *testing.T) {
 	pick, reason, _ := Pick(reg, []string{"claude"}, statuses, state.State{}, rows, 95, 10, 6, time.Now(), true)
 	if pick.Profile != "personal" || reason != "most headroom: 60% left" {
 		t.Fatal(pick, reason)
+	}
+}
+
+func TestExhaustedOnlyAccountFallsThrough(t *testing.T) {
+	now := time.Now()
+	statuses := []provider.Status{{Account: provider.Account{Tool: "claude", Profile: "work"}, LoginOK: ptr(true)}, {Account: provider.Account{Tool: "codex", Profile: "work"}, LoginOK: ptr(true)}}
+	rows := []usage.Row{{Tool: "claude", Profile: "work", WeeklyUsedPct: ptr(95.0)}}
+	pick, _, _ := Pick(provider.NewRegistry(nil), []string{"claude", "codex"}, statuses, nil, rows, 95, 10, 6, now, true)
+	if pick.ID() != "codex/work" {
+		t.Fatalf("got %s", pick.ID())
+	}
+	pick, _, _ = Pick(provider.NewRegistry(nil), []string{"claude"}, statuses, nil, rows, 95, 10, 6, now, true)
+	if pick.Valid() {
+		t.Fatalf("exhausted account selected: %s", pick.ID())
 	}
 }

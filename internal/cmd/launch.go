@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -98,11 +99,33 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		}
 		return a.emit(c, result, []string{pick.ID() + "\t" + reason})
 	}
-	run, err := a.launchAndLog(c, conf, d, reg.Spec(pick), argv, false)
-	if err != nil {
-		return a.fail(1, err.Error())
+	fmt.Fprintf(a.Err, "sb: using %s\n", pick.ID())
+	tried := map[string]bool{}
+	originalInput := a.In
+	defer func() { a.In = originalInput }()
+	for n := 0; ; n++ {
+		tried[pick.ID()] = true
+		if n > 0 {
+			a.In = nil
+		}
+		run, err := a.launchAndLog(c, conf, d, reg.Spec(pick), argv, false)
+		if err != nil {
+			return a.fail(1, err.Error())
+		}
+		if a.terminal() || run.limit == nil || run.code == 0 || run.code >= 128 || len(run.stdout) != 0 || pin != "" || !conf.Handoff.Enabled || n >= conf.Handoff.MaxHandoffs {
+			return run.code
+		}
+		if family == "codex" && !conf.Handoff.CodexAccountHop {
+			return run.code
+		}
+		next, _, err := a.nextAccount(context.Background(), c, conf, []string{family}, tried)
+		if err != nil || !next.Valid() {
+			return run.code
+		}
+		fmt.Fprintf(a.Err, "sb: handoff %d/%d %s -> %s (%s)\n", n+1, conf.Handoff.MaxHandoffs, pick.ID(), next.ID(), run.limit.kind)
+		pick = next
+		d = decision.Decision{Record: decision.Record{Family: family, Account: pick.ID()}, ExplicitFamily: true, Source: "rules", Reason: "retry after limit"}
 	}
-	return run.code
 }
 
 // codexNote explains an exit 3 that happened although a Codex account is signed
