@@ -101,8 +101,13 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 	}
 	fmt.Fprintf(a.Err, "sb: using %s\n", pick.ID())
 	tried := map[string]bool{}
+	originalInput := a.In
+	defer func() { a.In = originalInput }()
 	for n := 0; ; n++ {
 		tried[pick.ID()] = true
+		if n > 0 {
+			a.In = nil
+		}
 		run, err := a.launchAndLog(c, conf, d, reg.Spec(pick), argv, false)
 		if err != nil {
 			return a.fail(1, err.Error())

@@ -8,6 +8,9 @@ name=$tool-${SB_ACTIVE_ACCOUNT#*/}
 printf '%s\n' "$SB_ACTIVE_ACCOUNT" >>"$FAKE_RECORD/runs"
 printf '%s' "$1" >"$FAKE_RECORD/$name.flag"
 printf '%s' "$2" >"$FAKE_RECORD/$name.prompt"
+if [ -n "$FAKE_CONSUME_STDIN" ]; then
+ while IFS= read -r line || [ -n "$line" ]; do :; done
+fi
 case " $FAKE_LIMITED " in
 *" $SB_ACTIVE_ACCOUNT "*)
 	[ -n "$FAKE_WORK" ] && printf '%s\n' "$FAKE_WORK"

@@ -317,7 +317,7 @@ parsedVersion:
 				v.CooldownUntil = &t
 				status = "cooldown until " + sydneyClock(until, now)
 			}
-			if v.Error != nil && !v.Stale {
+			if v.Error != nil && !v.Stale && v.CooldownUntil == nil && status != "exhausted" {
 				status = *v.Error
 			}
 			if v.Stale {

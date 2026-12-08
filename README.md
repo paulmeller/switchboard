@@ -477,3 +477,5 @@ See [SPEC.md](SPEC.md) for the full technical contract and safety invariants.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+Usage rows label percentages as used and include `domain=<email domain>` (or `null`). Status reports `available`, `exhausted`, `cooldown until ...`, `last read ...` for stale readings, or a source error; cooldown takes precedence. Exhausted accounts are excluded from automatic selection. Each launch prints `sb: using <tool>/<profile>` to stderr. When a headless run hits a limit before producing stdout, it retries the original prompt on an eligible account; unpinned non-TTY family launches also retry.

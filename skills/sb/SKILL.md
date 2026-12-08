@@ -58,7 +58,7 @@ Pinning:
 `cooldown_set_by`. Login status does not imply usable credits.
 
 `sb usage` (`--plain` gives the same) rows have tool, profile, `weekly=used:<pct>` (percentages are used),
-`five_hour=used:<pct>`, and status. JSON `accounts[]` includes `weekly_used_pct`,
+`five_hour=used:<pct>`, status and `domain=<email domain>` (or `null`). Status is `available`, `exhausted`, `cooldown until ...`, `last read ...` for a stale reading, or a source error. Cooldown takes precedence over exhaustion and errors. JSON `accounts[]` includes `weekly_used_pct`,
 `five_hour_used_pct`, `weekly_resets_at`, `five_hour_resets_at`, `login_ok`,
 `error`, `source`, and `extra`. Null means unknown, not zero. Sources include
 read-only live usage and cached snapshots; unavailable data stays null. Grok CLI
@@ -78,7 +78,7 @@ permissions.
 
 When a launched CLI hits a rate or usage limit, sb sets a cooldown and skips
 cooled accounts for automatic selection. An `sb exec` job can continue on the
-next account with a briefing (default `max_handoffs = 2`). With
+next account with a briefing (default `max_handoffs = 2`). If a headless launch fails on a limit before stdout, it retries the original prompt without a briefing; unpinned non-TTY family launches also retry. Each launch starts with `sb: using <tool>/<profile>` on stderr. With
 `[handoff] codex_account_hop = false` (default), while the first configured
 Codex account (primary, `codex/work` by default) is cooled or exhausted at
 `usage_exhausted_pct` (default 95), no Codex account is automatically picked

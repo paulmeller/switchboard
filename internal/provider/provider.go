@@ -594,6 +594,8 @@ func (l Live) Status(ctx context.Context, spec Spec) Status {
 	return fail("unrecognized status response")
 }
 
+var emailDomainPattern = regexp.MustCompile(`^[a-z0-9]+(?:[a-z0-9.-]*[a-z0-9])?$`)
+
 // EmailDomain returns only a conservative DNS domain, discarding the address.
 func EmailDomain(email string) *string {
 	parts := strings.Split(email, "@")
@@ -601,7 +603,7 @@ func EmailDomain(email string) *string {
 		return nil
 	}
 	domain := strings.ToLower(parts[1])
-	if !regexp.MustCompile(`^[a-z0-9]+(?:[a-z0-9.-]*[a-z0-9])?$`).MatchString(domain) || !strings.Contains(domain, ".") || strings.Contains(domain, "..") {
+	if !emailDomainPattern.MatchString(domain) || !strings.Contains(domain, ".") || strings.Contains(domain, "..") {
 		return nil
 	}
 	return &domain
