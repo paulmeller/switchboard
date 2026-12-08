@@ -62,3 +62,35 @@ func TestPickCodexPrimaryAndSchema(t *testing.T) {
 		t.Fatal("schema missing pick")
 	}
 }
+
+func TestPickValidationShapeAndPins(t *testing.T) {
+	a, diag := routeApp(t, "", headroomSource{})
+	out := a.Out.(*bytes.Buffer)
+	for _, args := range [][]string{{"pick", "claude", "--min-headroom", "-1"}, {"pick", "claude", "--min-headroom", "101"}, {"pick", "claude", "--min-headroom", "NaN"}} {
+		out.Reset()
+		diag.Reset()
+		if code := a.Run(args); code != 2 || out.Len() != 0 {
+			t.Fatal(args, code, out.String(), diag.String())
+		}
+	}
+	a.Env = append(a.Env, "SB_ACCOUNT=claude/work")
+	for _, args := range [][]string{{"pick", "claude", "--json"}, {"--account", "claude/work", "pick", "claude", "--json"}} {
+		out.Reset()
+		diag.Reset()
+		if code := a.Run(args); code != 0 {
+			t.Fatal(code, diag.String())
+		}
+		var v map[string]any
+		if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"family", "account", "reason", "headroom_pct", "weekly_used_pct", "five_hour_used_pct"} {
+			if _, ok := v[key]; !ok {
+				t.Fatal(key, v)
+			}
+		}
+		if len(v) != 6 || v["account"] != "claude/personal" || v["family"] != "claude" {
+			t.Fatal(v)
+		}
+	}
+}

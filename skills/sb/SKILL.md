@@ -107,8 +107,9 @@ means no eligible account.
 
 Account `default_args` precede launch arguments; user flags with the same name
 (including `--flag=value`) override defaults. Codex `-c` and `--config` match
-by the key before `=`. Help and version calls skip defaults.
+by the key before `=`. Help, version, status, usage and login probes skip defaults. The array accepts at
+most 16 nonempty strings, each at most 256 bytes, without NUL or newlines.
 
 Usage `burn=` is the binding window's percentage points per hour; `stop=` is
 its estimated Sydney time at the exhaustion threshold. Insufficient history or
-an estimate after reset gives `n/a`.
+an estimate after reset gives `n/a`; Grok has no burn estimate.

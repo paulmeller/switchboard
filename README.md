@@ -498,9 +498,12 @@ no state. Exit codes are 0 for a pick, 2 for invalid input, and 3 if none is eli
 Account entries can set `default_args = ["-c", "model_reasoning_effort=high"]`.
 Defaults precede launch arguments. A user flag overrides a default with the same
 name, including `--flag=value`; for Codex `-c` and `--config`, the key before
-`=` determines whether the flags match. Informational calls skip defaults.
+`=` determines whether the flags match. Informational calls and status, usage and login probes skip defaults. Each account
+accepts at most 16 nonempty strings, each at most 256 bytes, without NUL or
+newlines.
 
 Usage rows append `burn=` (percentage points per hour for the binding window)
 and `stop=` (Sydney time at the configured exhaustion threshold). History is
 bounded to 24 hours and requires at least five minutes of samples in the last
-hour and the same reset cycle. An estimate after the window reset is `n/a`.
+hour and the same reset cycle. Insufficient data, unsupported Grok usage, zero
+burn, or an estimate after the window reset gives `n/a` where applicable.

@@ -372,10 +372,13 @@ headroom_pct, weekly_used_pct and five_hour_used_pct. No eligible account exits 
 Account `default_args` contains at most 16 nonempty strings of at most 256
 bytes, without NUL or newlines. Defaults precede launch arguments; user flags
 with the same name override them, and Codex `-c`/`--config` match by key before
-`=`. Informational calls omit defaults.
+`=`. Informational calls and status, usage and login probes omit defaults.
 
 Usage keeps up to 24 hours and 288 normalized samples per account, spaced at
 least one minute apart. Binding-window burn uses samples in the current cycle
 within the last hour, at least five minutes apart. The stop estimate is null
 when it would fall after reset; JSON exposes burn_pct_per_hour, burn_window and
-reaches_stop_at, and text adds burn and stop after domain.
+reaches_stop_at, and text adds burn and stop after domain. Insufficient history, unsupported Grok
+usage, nonpositive burn, or an estimate after reset yields `n/a` where applicable.
+Pick ignores all pins, writes no state and exits 2 for invalid input or 3 when no
+account is eligible.
