@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"switchboard/internal/provider"
@@ -378,6 +380,63 @@ func TestRexConfig(t *testing.T) {
 	} {
 		if _, err := load(bad); err == nil {
 			t.Fatalf("accepted %q", bad)
+		}
+	}
+}
+
+func TestDefaultsOnlyOverlayPreservesLaunchRegistry(t *testing.T) {
+	c, err := load(t, "[[tool_accounts]]\nid='claude/work'\ndefault_args=['--fixture']\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claudeIDs []string
+	for _, a := range c.Registry.Accounts() {
+		if a.Tool == "claude" {
+			claudeIDs = append(claudeIDs, a.ID())
+		}
+	}
+	if !reflect.DeepEqual(claudeIDs, []string{"claude/work", "claude/personal"}) {
+		t.Fatal(claudeIDs)
+	}
+
+	for _, body := range []string{
+		"[[tool_accounts]]\nid='codex/work'\ndefault_args=['--fixture']\n",
+		"[[tool_accounts]]\nid='claude/work'\ndefault_args=['--fixture']\n[[tool_accounts]]\nid='claude/client'\nlabel='Client'\nconfig_dir='~/client'\n",
+	} {
+		c, err := load(t, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(body, "codex/work") {
+			var ids []string
+			for _, a := range c.Registry.Accounts() {
+				if a.Tool == "codex" {
+					ids = append(ids, a.ID())
+				}
+			}
+			if !reflect.DeepEqual(ids, []string{"codex/work", "codex/personal"}) {
+				t.Fatal(ids)
+			}
+			a, err := c.Registry.Parse("codex/personal")
+			if err != nil {
+				t.Fatal(err)
+			}
+			env, err := provider.Env(c.Registry.Spec(a), "/tmp/test-home", nil)
+			if err != nil || !slices.Contains(env, "CODEX_HOME=/tmp/test-home/.codex-personal") {
+				t.Fatal(env, err)
+			}
+		} else {
+			a, err := c.Registry.Parse("claude/client")
+			if err != nil {
+				t.Fatal(err)
+			}
+			env, err := provider.Env(c.Registry.Spec(a), "/tmp/test-home", nil)
+			if err != nil || !slices.Contains(env, "CLAUDE_CONFIG_DIR=/tmp/test-home/client") {
+				t.Fatal(env, err)
+			}
+			if _, err := c.Registry.Parse("claude/work"); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }
