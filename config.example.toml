@@ -118,6 +118,14 @@ redact_task = false # true: task=null, SHA-256 of raw task bytes retained
 # plan = "Pro"
 # home = "~/.codex-client"
 
+# Automatic cooldowns: when a launched CLI hits a rate or usage limit, that
+# account is skipped until the reset it printed, else the reset of its fully used
+# usage window, else `default` (positive, at most 720h).
+# Clear one with: sb cooldown <account> --clear
+[cooldown]
+auto = true
+default = "1h"
+
 # Optional `sb rex` settings; env vars (SB_REX_SERVER, SB_REX_STATE,
 # SB_REX_LOG_ROOT) override these. There is no default server.
 # [rex]

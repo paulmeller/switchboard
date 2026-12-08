@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"switchboard/internal/provider"
+	"switchboard/internal/state"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -85,7 +86,15 @@ func (r Rex) Validate() error {
 	return nil
 }
 
+// Cooldown configures automatic cooldowns after a CLI hits a limit.
+type Cooldown struct {
+	Auto bool `toml:"auto"`
+	// Default applies when neither the CLI output nor usage names a reset.
+	Default string `toml:"default"`
+}
+
 type Config struct {
+	Cooldown              Cooldown            `toml:"cooldown"`
 	Rex                   Rex                 `toml:"rex"`
 	Log                   Log                 `toml:"log"`
 	Pin                   string              `toml:"pin"`
@@ -208,7 +217,7 @@ func (c Config) ParseAccount(s string) (provider.Account, error) {
 }
 
 func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config, error) {
-	c := Config{Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", AccountFloor: 0.5, DifficultyFloor: 0.5}
+	c := Config{Cooldown: Cooldown{Auto: true, Default: "1h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", AccountFloor: 0.5, DifficultyFloor: 0.5}
 	b, e := os.ReadFile(path)
 	if e == nil {
 		if toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c) != nil {
@@ -271,6 +280,9 @@ func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config
 	}
 	if e = c.Rex.Validate(); e != nil {
 		return c, e
+	}
+	if d, err := time.ParseDuration(c.Cooldown.Default); err != nil || d <= 0 || d > state.MaxCooldown {
+		return c, errors.New("cooldown default must be a positive duration of at most 720h")
 	}
 	if c.Log.MaxBytes <= 0 {
 		return c, errors.New("log max_bytes must be positive")

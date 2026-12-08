@@ -98,7 +98,7 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		}
 		return a.emit(c, result, []string{pick.ID() + "\t" + reason})
 	}
-	return a.launchAndLog(c, conf, d, reg.Spec(pick), argv)
+	return a.launchAndLog(c, conf, d, reg.Spec(pick), argv, false)
 }
 
 func (a *App) selectionUsage(ctx context.Context, c CLI, conf config.Config, statuses []provider.Status, s state.State, statePath string, now time.Time) []usage.Row {
@@ -123,16 +123,16 @@ func (a *App) liveUsage(c CLI, conf config.Config) usage.Sources {
 	return usage.Live(a.Home, a.Env, conf.Registry, usage.Options{ClaudeCacheTTL: ttl, ReadOnly: c.DryRun})
 }
 
-func (a *App) launchAndLog(c CLI, conf config.Config, d decision.Decision, spec provider.Spec, args []string) int {
-	start := time.Now()
-	code, err := provider.Launch(spec, args, a.Home, a.Env, false, a.Execute)
-	elapsed := time.Since(start).Milliseconds()
-	if err != nil {
-		code = 1
-		d.Reason = "launch failed: " + err.Error() + "; " + d.Reason
-	}
-	d.ExitCode, d.DurationMS = &code, &elapsed
-	a.logDecision(c, conf, d)
+func (a *App) launchAndLog(c CLI, conf config.Config, d decision.Decision, spec provider.Spec, args []string, headless bool) int {
+	code, err := a.launchWatched(conf, spec, args, headless, func(code int, duration time.Duration, err error) {
+		elapsed := duration.Milliseconds()
+		if err != nil {
+			code = 1
+			d.Reason = "launch failed: " + err.Error() + "; " + d.Reason
+		}
+		d.ExitCode, d.DurationMS = &code, &elapsed
+		a.logDecision(c, conf, d)
+	})
 	if err != nil {
 		return a.fail(1, err.Error())
 	}

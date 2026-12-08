@@ -315,6 +315,9 @@ func RunWithIO(in io.Reader, out, errOut io.Writer) Runner {
 	return func(path string, args, env []string) (int, error) {
 		c := exec.Command(path, args...)
 		c.Env, c.Stdin, c.Stdout, c.Stderr = env, in, out, errOut
+		// Only matters when out/errOut are not files (pipes are then used): do
+		// not wait forever on a background process still holding one open.
+		c.WaitDelay = 5 * time.Second
 		signals := make(chan os.Signal, 8)
 		signal.Notify(signals, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 		defer signal.Stop(signals)
@@ -339,6 +342,11 @@ func RunWithIO(in io.Reader, out, errOut io.Writer) Runner {
 		err := c.Wait()
 		close(done)
 		<-stopped
+		// A stream copy error or WaitDelay after a successful exit is not a
+		// launch failure; keep the child's own status.
+		if err != nil && c.ProcessState != nil && c.ProcessState.Success() {
+			err = nil
+		}
 		if err == nil {
 			return 0, nil
 		}

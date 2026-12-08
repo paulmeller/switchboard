@@ -68,7 +68,8 @@ type CLI struct {
 	Cooldown struct {
 		Account  string        `arg:"" help:"tool/profile"`
 		Duration time.Duration `help:"Local cooldown duration after a 429." default:"1h"`
-	} `cmd:"" help:"Explicitly report a local cooldown."`
+		Clear    bool          `help:"Remove the account's cooldown instead."`
+	} `cmd:"" help:"Report or clear a local cooldown (limit hits also set one automatically)."`
 	Login struct {
 		Account string `arg:"" help:"Configured tool/profile (e.g. claude/client, codex/client, agy/second)."`
 	} `cmd:"" help:"Sign in to a configured account using the genuine CLI."`
@@ -86,6 +87,8 @@ type App struct {
 	Execute     provider.Runner
 	UsageSource usage.Source
 	Classifier  classifier.Classifier
+	// Terminal overrides terminal detection of Out (tests).
+	Terminal *bool
 }
 
 func Main(args []string) int {
@@ -213,7 +216,7 @@ parsedVersion:
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts + 1 (claude/plain)", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
 			"entry_keys": map[string]string{"tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only; claude/plain login only), Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
-		}, "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
+		}, "cooldown_contract": cooldownContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "mcp" {
 		return a.serveMCP(c)
@@ -267,10 +270,10 @@ parsedVersion:
 		if err != nil {
 			return a.fail(2, err.Error())
 		}
-		rows := a.statuses(background, reg)
+		rows, cooldowns := a.withCooldowns(a.statuses(background, reg))
 		lines := []string{}
 		code := 0
-		for _, r := range rows {
+		for i, r := range rows {
 			s := "unknown"
 			if r.LoginOK != nil {
 				s = "signed-out"
@@ -285,7 +288,7 @@ parsedVersion:
 			if r.Error != nil {
 				diagnostic = *r.Error
 			}
-			lines = append(lines, r.Tool+"\t"+r.Profile+"\t"+s+"\t"+diagnostic)
+			lines = append(lines, r.Tool+"\t"+r.Profile+"\t"+s+"\t"+diagnostic+"\t"+cooldowns[i])
 		}
 		if e := a.emit(c, map[string]any{"accounts": rows, "notice": "Login status does not imply usable credits."}, lines); e != 0 {
 			return e
@@ -377,31 +380,19 @@ parsedVersion:
 	if name == "statusline" {
 		return a.recordStatusline(c)
 	}
+	if name == "cooldown" {
+		durationFlag := false
+		for _, step := range ctx.Path {
+			if step.Flag != nil && step.Flag.Name == "duration" && !step.Resolved {
+				durationFlag = true
+			}
+		}
+		return a.cooldownCommand(c, durationFlag)
+	}
 	statePath := state.Path(a.Home, a.value("XDG_STATE_HOME"))
 	s, e := state.Load(statePath)
 	if e != nil {
 		return a.fail(2, e.Error())
-	}
-	if name == "cooldown" {
-		reg, e := a.registry(c)
-		if e != nil {
-			return a.fail(2, e.Error())
-		}
-		account, e := reg.Parse(c.Cooldown.Account)
-		if e != nil {
-			return a.fail(2, e.Error())
-		}
-		if c.Cooldown.Duration <= 0 || c.Cooldown.Duration > 30*24*time.Hour {
-			return a.fail(2, "duration must be positive and at most 720h")
-		}
-		until := time.Now().Add(c.Cooldown.Duration)
-		if !c.DryRun {
-			s[account.ID()] = until
-			if state.Save(statePath, s) != nil {
-				return a.fail(1, "cannot save cooldown")
-			}
-		}
-		return a.emit(c, map[string]any{"account": account.ID(), "until": until.Format(time.RFC3339), "dry_run": c.DryRun}, []string{account.ID() + "\tcooldown reported"})
 	}
 	headless := name == "exec"
 	if name == "exec" {
@@ -577,7 +568,7 @@ parsedVersion:
 	if headless {
 		taskArgs = provider.HeadlessArgs(pick, c.Run.Task)
 	}
-	return a.launchAndLog(c, conf, d, conf.Registry.Spec(pick), taskArgs)
+	return a.launchAndLog(c, conf, d, conf.Registry.Spec(pick), taskArgs, headless)
 }
 
 func (a *App) loginAccount(c CLI) int {
@@ -704,6 +695,18 @@ func schemaNode(n *kong.Node) map[string]any {
 	}
 	out["children"] = children
 	return out
+}
+
+func cooldownContract() map[string]any {
+	return map[string]any{
+		"automatic":        "after a launch hits a rate or usage limit ([cooldown] auto, default true); never on --dry-run; sb keeps the child's exit status",
+		"until_precedence": []string{"reset printed by the CLI (captured runs only)", "reset of the account's fully used usage window", "[cooldown] default (1h)"},
+		"limit":            "at most 720h; automatic cooldowns never shorten an existing one",
+		"state":            "cooldowns.json (account to RFC3339) plus cooldown-meta.json (until, kind, source, set_by); no CLI output",
+		"status_fields":    map[string]string{"cooldown_until": "RFC3339 Australia/Sydney|null", "cooldown_kind": "rate_limit|usage_limit|manual|null", "cooldown_source": "<tool> output|live usage|default|manual|null", "cooldown_set_by": "auto|manual|null"},
+		"status_plain":     "tool, profile, login, diagnostic, cooldown (- when none), tab-separated",
+		"clear":            "sb cooldown <account> --clear; JSON account, cleared, dry_run",
+	}
 }
 
 func percent(v *float64) string {

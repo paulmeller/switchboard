@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-
-	"switchboard/internal/provider"
 )
 
 type mcpRequest struct {
@@ -108,7 +106,7 @@ func mcpTools() []map[string]any {
 		},
 		{
 			"name":        "sb_status",
-			"description": "Check login status across all configured AI CLI accounts.",
+			"description": "Check login status and local cooldowns (until and reason) across all configured AI CLI accounts.",
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
@@ -118,7 +116,7 @@ func mcpTools() []map[string]any {
 		},
 		{
 			"name":        "sb_cooldown",
-			"description": "Report a rate-limit (429) cooldown for an account so switchboard temporarily routes around it.",
+			"description": "Report a rate-limit (429) cooldown for an account so switchboard temporarily routes around it. sb_exec sets cooldowns itself when a CLI reports a limit, so this is only needed for limits seen elsewhere.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -150,10 +148,10 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 	var out, diag bytes.Buffer
 	sub := *a
 	sub.Out, sub.Err = &out, &diag
-	if sub.Execute == nil {
-		// Isolate headless child stdio from the MCP JSON-RPC stream.
-		sub.Execute = provider.RunWithIO(bytes.NewReader(nil), &out, &diag)
-	}
+	// Isolate headless child stdio from the MCP JSON-RPC stream: launches
+	// without a terminal use sub.In, sub.Out and sub.Err.
+	headlessOnly := false
+	sub.In, sub.Terminal = bytes.NewReader(nil), &headlessOnly
 	args := []string{}
 	if c.Config != "" {
 		args = append(args, "--config", c.Config)

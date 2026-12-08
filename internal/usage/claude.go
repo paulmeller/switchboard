@@ -161,38 +161,47 @@ func parseClaudeReset(text string, now time.Time) *string {
 	if strings.EqualFold(m[6], "p") {
 		hour += 12
 	}
-	local := now.In(loc)
-	var at time.Time
-	if m[1] == "" {
-		at = time.Date(local.Year(), local.Month(), local.Day(), hour, minute, 0, 0, loc)
-		if at.Before(now) {
-			at = time.Date(local.Year(), local.Month(), local.Day()+1, hour, minute, 0, 0, loc)
-		}
-	} else {
-		month, err := time.Parse("Jan", m[1])
+	month, day, year := time.Month(0), 0, 0
+	if m[1] != "" {
+		parsed, err := time.Parse("Jan", m[1])
 		if err != nil {
 			return nil
 		}
-		day, _ := strconv.Atoi(m[2])
-		first, last := local.Year()-1, local.Year()+1
-		if m[3] != "" {
-			first, _ = strconv.Atoi(m[3])
-			last = first
-		}
-		// First occurrence no more than a day in the past (handles Dec to Jan).
-		for year := first; year <= last; year++ {
-			t := time.Date(year, month.Month(), day, hour, minute, 0, 0, loc)
-			if t.Month() == month.Month() && t.Day() == day && (m[3] != "" || !t.Before(now.Add(-24*time.Hour))) {
-				at = t
-				break
-			}
-		}
-		if at.IsZero() {
-			return nil
-		}
+		month = parsed.Month()
+		day, _ = strconv.Atoi(m[2])
+		year, _ = strconv.Atoi(m[3])
+	}
+	at, ok := ResolveClock(now, loc, month, day, year, hour, minute)
+	if !ok {
+		return nil
 	}
 	out := sydneyTime(at)
 	return &out
+}
+
+// ResolveClock places a printed wall-clock reset in loc. Month zero means no
+// date was printed: today, or tomorrow once passed. Year zero means the first
+// occurrence no more than a day in the past (handles Dec to Jan).
+func ResolveClock(now time.Time, loc *time.Location, month time.Month, day, year, hour, minute int) (time.Time, bool) {
+	local := now.In(loc)
+	if month == 0 {
+		at := time.Date(local.Year(), local.Month(), local.Day(), hour, minute, 0, 0, loc)
+		if at.Before(now) {
+			at = time.Date(local.Year(), local.Month(), local.Day()+1, hour, minute, 0, 0, loc)
+		}
+		return at, true
+	}
+	first, last := local.Year()-1, local.Year()+1
+	if year != 0 {
+		first, last = year, year
+	}
+	for y := first; y <= last; y++ {
+		t := time.Date(y, month, day, hour, minute, 0, 0, loc)
+		if t.Month() == month && t.Day() == day && (year != 0 || !t.Before(now.Add(-24*time.Hour))) {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // live returns cached or freshly read /usage quota. Errors are fixed safeErrors.
