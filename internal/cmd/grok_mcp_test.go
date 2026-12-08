@@ -115,3 +115,43 @@ func TestMCPServe(t *testing.T) {
 		t.Fatalf("sb_exec did not run codex exec: %v", gotArgs)
 	}
 }
+
+func TestDoctorFindsGrokOutsidePath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	cfg := filepath.Join(t.TempDir(), "config.toml")
+	if os.WriteFile(cfg, []byte("[classifier]\nprovider = 'off'\n"), 0o600) != nil {
+		t.Fatal("config")
+	}
+	check := func(want bool) {
+		t.Helper()
+		var out, diag bytes.Buffer
+		a := App{Out: &out, Err: &diag, Home: home, Env: []string{"HOME=" + home, "SB_CONFIG=" + cfg}}
+		a.Run([]string{"--json", "doctor"})
+		var got struct {
+			Checks []struct {
+				Check string `json:"check"`
+				OK    bool   `json:"ok"`
+			} `json:"checks"`
+		}
+		if json.Unmarshal(out.Bytes(), &got) != nil {
+			t.Fatal("doctor json", diag.String())
+		}
+		for _, c := range got.Checks {
+			if c.Check == "grok binary" {
+				if c.OK != want {
+					t.Fatalf("grok binary = %t, want %t", c.OK, want)
+				}
+				return
+			}
+		}
+		t.Fatal("no grok check")
+	}
+	check(false)
+	bin := filepath.Join(home, ".grok", "bin")
+	if os.MkdirAll(bin, 0o700) != nil || os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexit 0\n"), 0o700) != nil {
+		t.Fatal("fake grok")
+	}
+	check(true)
+}

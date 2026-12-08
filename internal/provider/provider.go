@@ -382,9 +382,9 @@ func Launch(s Spec, args []string, home string, env []string, dry bool, run Runn
 	if err != nil {
 		return 1, err
 	}
-	path, err := exec.LookPath(a.Tool)
+	path, err := LookTool(a.Tool, home, mapped)
 	if err != nil {
-		return 1, errors.New("tool missing on PATH; install the genuine CLI")
+		return 1, errors.New(MissingTool(a.Tool))
 	}
 	if dry {
 		return 0, nil
@@ -477,8 +477,8 @@ func (l Live) Status(ctx context.Context, spec Spec) Status {
 		timeout = 5 * time.Second
 	}
 	if a.Tool == "grok" {
-		if _, err := exec.LookPath("grok"); err != nil {
-			return fail("tool missing on PATH; install the genuine CLI")
+		if _, err := LookTool("grok", l.Home, env); err != nil {
+			return fail(MissingTool("grok"))
 		}
 		info, err := os.Stat(filepath.Join(GrokHome(spec, l.Home), ".grok", "auth.json"))
 		ok := err == nil && info.Mode().IsRegular()
