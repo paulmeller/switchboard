@@ -88,9 +88,11 @@ Configure Zed's `settings.json` ([Custom Agents](https://zed.dev/docs/ai/externa
 Use the full path to `sb` if it is not on Zed's PATH. Zed's `dev: open acp
 logs` command helps debug. `mcpServers` supplied by the client are ignored.
 `--config`, `--no-log`, `--account`, and `SB_ACCOUNT` apply; `--dry-run` is
-rejected. Requests before initialization are accepted. A routing or launch
-failure reports sb’s own reason when available and ends the turn. Cancellation kills the
-direct child; its subprocesses may survive.
+rejected. Requests before initialization are accepted. A failed routed run returns a JSON-RPC error -32603 with a safe sb reason
+([ACP errors](https://agentclientprotocol.com/protocol/v1/error): the receiver failed unexpectedly).
+Child failures name the account and exit code, with a git repository hint for Codex
+or a pointer to sb's stderr log. Cancellation kills the child process group and drops
+the cancelled turn from replay.
 
 **Limitations (spike)**
 

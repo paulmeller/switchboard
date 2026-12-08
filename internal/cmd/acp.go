@@ -19,9 +19,10 @@ import (
 )
 
 type acpSession struct {
-	cwd     string
-	history string
-	cancel  context.CancelFunc
+	cwd       string
+	history   string
+	cancel    context.CancelFunc
+	cancelled bool
 }
 type acpServer struct {
 	mu       sync.Mutex
@@ -69,6 +70,11 @@ type acpWriter struct {
 }
 
 func (w *acpWriter) Write(p []byte) (int, error) {
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	if w.s.sessions[w.id].cancelled {
+		return len(p), nil
+	}
 	_, _ = w.output.Write(p)
 	data := append(w.pending, p...)
 	end := len(data)
@@ -90,6 +96,12 @@ func (w *acpWriter) Write(p []byte) (int, error) {
 }
 
 func (w *acpWriter) flush() {
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	if w.s.sessions[w.id].cancelled {
+		w.pending = nil
+		return
+	}
 	if len(w.pending) > 0 {
 		w.s.chunk(w.id, strings.ToValidUTF8(string(w.pending), "�"))
 		w.pending = nil
@@ -118,6 +130,7 @@ func (a *App) serveACP(c CLI) int {
 			if json.Unmarshal(req.Params, &p) == nil {
 				s.mu.Lock()
 				if session := s.sessions[p.SessionID]; session != nil && session.cancel != nil {
+					session.cancelled = true
 					session.cancel()
 				}
 				s.mu.Unlock()
@@ -188,6 +201,7 @@ func (a *App) serveACP(c CLI) int {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			session.cancel = cancel
+			session.cancelled = false
 			history := session.history
 			cwd := session.cwd
 			s.mu.Unlock()
@@ -223,29 +237,31 @@ func (a *App) serveACP(c CLI) int {
 				args = append(args, "exec", "--", prompt)
 				code := sub.Run(args)
 				writer.flush()
-				reason := "end_turn"
-				if ctx.Err() != nil {
-					reason = "cancelled"
+				s.mu.Lock()
+				cancelled := session.cancelled
+				if !cancelled && code == 0 {
+					session.history += "User: " + task + "\nAssistant: " + string(writer.output.Bytes()) + "\n"
+					limit := 8192
+					if conf, err := sub.loadConfig(c); err == nil {
+						limit = conf.Handoff.BriefingMaxBytes
+					}
+					if len(session.history) > limit {
+						session.history = strings.ToValidUTF8(session.history[len(session.history)-limit:], "")
+					}
+				}
+				session.cancel = nil
+				s.mu.Unlock()
+				if cancelled {
+					s.reply(id, map[string]any{"stopReason": "cancelled"}, 0)
 				} else if code != 0 {
 					message := fmt.Sprintf("sb: routed run failed (exit %d)", code)
 					if failure != "" {
 						message += ": " + strings.TrimPrefix(failure, "sb: ")
 					}
-					s.chunk(sessionID, message+"\n")
+					s.send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32603, "message": message}})
+				} else {
+					s.reply(id, map[string]any{"stopReason": "end_turn"}, 0)
 				}
-				s.mu.Lock()
-				session.history += "User: " + task + "\nAssistant: " + string(writer.output.Bytes()) + "\n"
-				limit := 8192
-				if conf, err := sub.loadConfig(c); err == nil {
-					limit = conf.Handoff.BriefingMaxBytes
-				}
-				if len(session.history) > limit {
-					session.history = session.history[len(session.history)-limit:]
-					session.history = strings.ToValidUTF8(session.history, "")
-				}
-				session.cancel = nil
-				s.mu.Unlock()
-				s.reply(id, map[string]any{"stopReason": reason}, 0)
 			}(append(json.RawMessage(nil), req.ID...), p.SessionID, task, history, cwd, session)
 		default:
 			s.reply(req.ID, nil, -32601)

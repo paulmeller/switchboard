@@ -63,7 +63,7 @@ func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []strin
 			out = io.MultiWriter(&outTail, out)
 			errOut = io.MultiWriter(&errTail, errOut)
 		}
-		run = provider.RunWithContext(a.acpContext, a.acpDir, a.In, out, errOut)
+		run = provider.RunACP(a.acpContext, a.acpDir, a.In, out, errOut)
 	}
 	if run == nil && capture {
 		if conf.Cooldown.Auto {

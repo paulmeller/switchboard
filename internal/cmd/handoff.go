@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -57,6 +59,15 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 				a.report.Limit = run.limit.kind
 			}
 		}
+		if a.acpFail != nil && run.code != 0 {
+			reason := fmt.Sprintf("%s exited %d", pick.ID(), run.code)
+			if pick.Tool == "codex" && !acpGitWorkTree(a.acpContext, a.acpDir) {
+				reason += " (cwd is not a git repository)"
+			} else {
+				reason += "; see sb's stderr log"
+			}
+			*a.acpFail = reason
+		}
 		switch {
 		case run.limit == nil || run.code >= 128 || ctx.Err() != nil:
 			return run.code
@@ -66,7 +77,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		case !conf.Handoff.Enabled || max == 0:
 			return run.code
 		case n >= max:
-			a.diagnostic(fmt.Sprintf("handoff stopped: max_handoffs (%d) reached; exit status %d", max, run.code))
+			a.fail(run.code, fmt.Sprintf("handoff stopped: max_handoffs (%d) reached; exit status %d", max, run.code))
 			return run.code
 		}
 		codexLimited = codexLimited || pick.Tool == "codex"
@@ -76,7 +87,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			return run.code
 		}
 		if err != nil {
-			a.diagnostic(fmt.Sprintf("handoff stopped: %v; exit status %d", err, run.code))
+			a.fail(run.code, fmt.Sprintf("handoff stopped: %v; exit status %d", err, run.code))
 			return run.code
 		}
 		why := "handoff from " + pick.ID() + ": " + run.limit.kind
@@ -89,7 +100,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			case held:
 				note = " (Codex primary " + conf.Registry.CodexPrimary().ID() + " is limited, so no Codex account is used: [handoff] codex_account_hop is off)"
 			}
-			a.diagnostic(fmt.Sprintf("handoff stopped: no eligible account to continue from %s%s; exit status %d", pick.ID(), note, run.code))
+			a.fail(run.code, fmt.Sprintf("handoff stopped: no eligible account to continue from %s%s; exit status %d", pick.ID(), note, run.code))
 			return run.code
 		}
 		reset, detail := "", run.limit.kind
@@ -164,4 +175,12 @@ func handoffContract() map[string]any {
 		"briefing":      "in memory and the next child's argv only; never written by sb",
 		"mcp_last_item": map[string]string{"account": "id that ran last", "limit": "rate_limit|usage_limit; omitted if the last run hit none", "handoffs": "array of {from, to, kind}"},
 	}
+}
+
+func acpGitWorkTree(parent context.Context, dir string) bool {
+	ctx, cancel := context.WithTimeout(parent, time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree")
+	out, err := cmd.Output()
+	return err == nil && strings.TrimSpace(string(out)) == "true"
 }

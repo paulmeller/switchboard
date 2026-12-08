@@ -117,13 +117,17 @@ func (a *App) value(k string) string {
 }
 
 func (a *App) diagnostic(msg string) {
-	if a.acpFail != nil {
-		*a.acpFail = msg
-	}
 	fmt.Fprintln(a.Err, "sb: "+msg)
 }
 
-func (a *App) fail(code int, msg string) int { a.diagnostic(msg); return code }
+func (a *App) fail(code int, msg string) int {
+	if a.acpFail != nil {
+		*a.acpFail = msg
+	}
+	a.diagnostic(msg)
+	return code
+}
+
 func normalize(args []string) []string {
 	known := map[string]bool{"feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
 	for i := 0; i < len(args); i++ {

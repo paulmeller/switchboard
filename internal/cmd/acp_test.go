@@ -7,8 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestACP(t *testing.T) {
@@ -102,7 +105,9 @@ func TestACP(t *testing.T) {
 func TestACPCancel(t *testing.T) {
 	r := newHandoffRig(t, "", "")
 	bin := strings.TrimPrefix(r.app.Env[0], "PATH=")
-	script := "#!/bin/sh\nprintf 'started\\n'\nexec /bin/sleep 10\n"
+	pidfile := filepath.Join(t.TempDir(), "pid")
+	argvfile := filepath.Join(t.TempDir(), "argv")
+	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s' \"$*\" > %q\ncase \"$*\" in *cancelled-task*) /bin/sleep 30 & child=$!; echo $child > %q; trap 'wait $child; exit 0' TERM; printf 'started\\n'; wait $child ;; *) printf 'finished\\n' ;; esac\n", argvfile, pidfile)
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -131,13 +136,47 @@ func TestACPCancel(t *testing.T) {
 	b, _ := json.Marshal(cwd)
 	_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/new\",\"params\":{\"cwd\":%s}}\n", b)
 	id := read()["result"].(map[string]any)["sessionId"].(string)
-	_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/prompt\",\"params\":{\"sessionId\":%q,\"prompt\":[{\"type\":\"text\",\"text\":\"test\"}]}}\n", id)
+	_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/prompt\",\"params\":{\"sessionId\":%q,\"prompt\":[{\"type\":\"text\",\"text\":\"cancelled-task\"}]}}\n", id)
 	if m := read(); m["method"] != "session/update" {
 		t.Fatal(m)
 	}
+	start := time.Now()
 	_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":%q}}\n", id)
 	if m := read(); m["result"].(map[string]any)["stopReason"] != "cancelled" {
 		t.Fatal(m)
+	}
+	if time.Since(start) > 1500*time.Millisecond {
+		t.Fatal("cancel was slow")
+	}
+	pidBytes, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// A killed child can briefly remain a zombie until its parent reaps it.
+	if syscall.Kill(pid, 0) == nil {
+		t.Fatal("grandchild survived cancellation")
+	}
+	_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":%q,\"prompt\":[{\"type\":\"text\",\"text\":\"next task\"}]}}\n", id)
+	if m := read(); m["method"] != "session/update" {
+		t.Fatal(m)
+	}
+	if m := read(); m["result"].(map[string]any)["stopReason"] != "end_turn" {
+		t.Fatal(m)
+	}
+	argv, err := os.ReadFile(argvfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(argv), "cancelled-task") {
+		t.Fatal("cancelled task replayed")
 	}
 	_ = send.Close()
 	if code := <-done; code != 0 {
@@ -171,17 +210,15 @@ func TestACPFailedRoutingReportsReason(t *testing.T) {
 	id := read()["result"].(map[string]any)["sessionId"].(string)
 	_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/prompt\",\"params\":{\"sessionId\":%q,\"prompt\":[{\"type\":\"text\",\"text\":\"test\"}]}}\n", id)
 	m := read()
-	if m["method"] != "session/update" {
+	failure, ok := m["error"].(map[string]any)
+	if !ok || failure["code"] != float64(-32603) {
 		t.Fatal(m)
 	}
-	update := m["params"].(map[string]any)["update"].(map[string]any)
-	text := update["content"].(map[string]any)["text"].(string)
+	text := failure["message"].(string)
 	if !strings.Contains(text, "routed run failed (exit 3)") || !strings.Contains(text, "no eligible signed-in account") {
 		t.Fatal(text)
 	}
-	if m = read(); m["result"].(map[string]any)["stopReason"] != "end_turn" {
-		t.Fatal(m)
-	}
+
 	_ = send.Close()
 	if code := <-done; code != 0 {
 		t.Fatal(code)
@@ -191,5 +228,72 @@ func TestACPFailedRoutingReportsReason(t *testing.T) {
 	}
 	if !strings.Contains(r.diag.String(), "no eligible signed-in account") {
 		t.Fatal(r.diag.String())
+	}
+}
+
+func TestACPChildFailureReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, account, want string
+		handoff                     bool
+	}{
+		{"exit", "", "codex/work", "codex/work exited 1 (cwd is not a git repository)", false},
+		{"handoff", "default = 'codex'", "", "claude/work exited 1; see sb's stderr log", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newHandoffRig(t, tc.config, "")
+			bin := strings.TrimPrefix(r.app.Env[0], "PATH=")
+			codex := "#!/bin/sh\necho private-cli-error >&2\nexit 1\n"
+			if tc.handoff {
+				codex = "#!/bin/sh\necho 'ERROR: You\u2019ve hit your usage limit. Try again in 2h.' >&2\nexit 1\n"
+			}
+			for name, script := range map[string]string{"codex": codex, "claude": "#!/bin/sh\necho private-cli-error >&2\nexit 1\n"} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			input, send := io.Pipe()
+			output, receive := io.Pipe()
+			r.app.In, r.app.Out = input, receive
+			done := make(chan int, 1)
+			go func() {
+				args := []string{"--no-log"}
+				if tc.account != "" {
+					args = append(args, "--account", tc.account)
+				}
+				args = append(args, "acp")
+				done <- r.app.Run(args)
+				_ = receive.Close()
+			}()
+			scan := bufio.NewScanner(output)
+			read := func() map[string]any {
+				t.Helper()
+				if !scan.Scan() {
+					t.Fatal("missing response")
+				}
+				var m map[string]any
+				if err := json.Unmarshal(scan.Bytes(), &m); err != nil {
+					t.Fatal(err)
+				}
+				return m
+			}
+			cwd, _ := os.Getwd()
+			b, _ := json.Marshal(cwd)
+			_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/new\",\"params\":{\"cwd\":%s}}\n", b)
+			id := read()["result"].(map[string]any)["sessionId"].(string)
+			_, _ = fmt.Fprintf(send, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/prompt\",\"params\":{\"sessionId\":%q,\"prompt\":[{\"type\":\"text\",\"text\":\"build a thing\"}]}}\n", id)
+			m := read()
+			failure, ok := m["error"].(map[string]any)
+			if !ok || failure["code"] != float64(-32603) {
+				t.Fatal(m)
+			}
+			msg := failure["message"].(string)
+			if !strings.Contains(msg, tc.want) || strings.Contains(msg, "private-cli-error") || strings.Contains(msg, "cooldown until") {
+				t.Fatal(msg)
+			}
+			_ = send.Close()
+			if code := <-done; code != 0 {
+				t.Fatal(code)
+			}
+		})
 	}
 }

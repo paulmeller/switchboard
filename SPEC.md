@@ -349,9 +349,11 @@ Child stdout is wrapped in `session/update` notifications with `sessionId` and
 `update: {sessionUpdate: "agent_message_chunk", content: {type: "text", text}}`.
 Only JSON-RPC messages appear on stdout; diagnostics and child stderr go to
 stderr. Prompt responses use `stopReason: "end_turn"`, or `"cancelled"` when
-cancelled. Cancellation kills the directly launched child; subprocesses it
-spawns may survive. Failed routed runs emit a failure chunk with sb’s own reason when available, and
-return `end_turn`. Parse errors use -32700, unknown requests -32601, invalid
+cancelled. Cancellation kills the child process group and drops the cancelled turn
+from replay. Failed routed runs return JSON-RPC error -32603 with a safe sb reason;
+the [ACP errors page](https://agentclientprotocol.com/protocol/v1/error) defines this
+as an unexpected receiver failure. Child failures name the final account and exit
+code, with a Codex git repository hint or a pointer to sb's stderr log. Parse errors use -32700, unknown requests -32601, invalid
 parameters or a busy session -32602, and session ID generation failure -32603.
 Unknown notifications are ignored. `--dry-run` is rejected with exit 2.
 
