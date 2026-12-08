@@ -336,19 +336,16 @@ chain); it moves to another family, such as Claude. `codex_account_hop = true`
 allows it. Codex limits still set cooldowns either way.
 
 The same setting covers **new** runs (`sb "<task>"`, `sb run`, `sb exec`, MCP
-`sb_exec` and `sb_route`, `sb classify`, `sb codex`). The first configured Codex
-account is the **primary** (`codex/work` by default). While it is cooling down,
-signed out or unknown, or at `usage_exhausted_pct` on a known window, no Codex
-account is picked automatically: task routing moves to another family, and
-`sb codex` exits `3`. While the primary is fine, all your Codex accounts are
-ranked as usual. Pins (`--account`, `SB_ACCOUNT`, TOML `pin`,
-`sb codex personal`) are unaffected. `--json` candidates explain a held account
-in `skipped`. `codex_account_hop = true` lets another account stand in for a
-limited primary.
-
-One case is not covered: a handoff that reaches Codex from another family, in a
-job that has hit no Codex limit itself, ranks Codex accounts without the primary
-rule, so it can pick `codex/personal` while `codex/work` is limited.
+`sb_exec` and `sb_route`, `sb classify`, `sb codex`) and handoff targets. The
+first configured Codex account is the **primary** (`codex/work` by default).
+While it is cooling down, or at `usage_exhausted_pct` on a known window, no Codex
+account is picked automatically: task routing and handoff move to another family,
+or stop with no eligible account (`sb codex` exits `3`). A primary that is merely
+signed out (or of unknown login) is not limited, so your other Codex accounts are
+used as usual, as they are while the primary is fine. Pins (`--account`,
+`SB_ACCOUNT`, TOML `pin`, `sb codex personal`) are unaffected. `--json`
+candidates explain a held account in `skipped`. `codex_account_hop = true` lets
+another account stand in for a limited primary.
 
 **No handoff** for pinned runs (`--account`, `SB_ACCOUNT`, TOML `pin`; `sb` says
 so), for interactive launches (`sb "<task>"`, `sb claude`, ...), when `sb` is

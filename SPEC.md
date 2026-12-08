@@ -162,10 +162,11 @@ not-cooled accounts that this job has not used. Never into agy from another
 family. Grok only with allow_metered_fallback or when selected for the job.
 Shared quota pool rules are unchanged. After any Codex account in the job hits a
 limit, no other Codex account is used unless `codex_account_hop`
-(https://github.com/openai/codex/issues/20884). The same setting gates new runs
-(Codex primary, under Family and account selection). The primary rule is not
-applied when choosing a handoff target: a job with no Codex limit of its own that
-hands off into Codex ranks its accounts as if the setting were on.
+(https://github.com/openai/codex/issues/20884). The same setting applies the
+Codex primary rule (under Family and account selection) to handoff targets: a job
+with no Codex limit of its own does not hand off to any Codex account while the
+primary is limited; it moves to the next family, or stops with the usual no
+eligible account message naming the rule.
 
 Briefing: plain text with the handoff number, previous account id, limit kind and
 known reset; the original task verbatim; in a git work tree, bounded
@@ -196,17 +197,15 @@ are also accepted; cooldowns and pins require full tool/profile. Preferred famil
 first, remaining families Claude then Codex. Jev returns a family and account_floor
 is its probability floor; difficulty confidence never blocks a passing family.
 
-Codex primary (new runs): the first configured Codex account is the primary.
+Codex primary (new runs and handoff targets): the first configured Codex account is the primary.
 Unless `[handoff] codex_account_hop` is true (default false;
-https://github.com/openai/codex/issues/20884), automatic selection of a new run
-(task routing, classify, dry-run, exec, explicit `sb codex`) uses no Codex
-account while the primary is signed out, of unknown login, in cooldown or has a
-known window >= usage_exhausted_pct, including when the primary is the only Codex
-account. Another account never replaces it: routing falls through to the next
-family in the usual order, or exits 3. A primary with unknown usage is not
-limited. While it is not limited, all Codex accounts rank as below. Pins are
-unaffected. A handoff's choice of next account does not apply this rule (see
-Mid-task handoff).
+https://github.com/openai/codex/issues/20884), automatic selection (task
+routing, classify, dry-run, exec, explicit `sb codex`, handoff targets) uses no
+Codex account while the primary is in cooldown or has a known window >=
+usage_exhausted_pct, including when the primary is the only Codex account. Another account never replaces it: routing falls through to the next
+family in the usual order, or exits 3 (a handoff keeps the last child's status).
+A signed-out or unknown-login primary, or one with unknown usage, is not limited.
+While it is not limited, all Codex accounts rank as below. Pins are unaffected.
 
 Within each family use status-probe login (never usage login) and local cooldowns.
 Exclude unknown/signed-out login and cooldown. Binding used is max(known weekly,
@@ -228,7 +227,7 @@ missing resets last. Ties prefer work before personal. Harvest reasons use
 "expiring soon: resets HH:MM ZONE, N% left"; most-headroom reasons use
 "most headroom: N% left". Routing only falls back to another family if none is
 signed in outside cooldown, apart from the quota pool and Codex primary rules
-(handoff has the Codex rule under Mid-task handoff). No usable account exits 3.
+(handoff adds the Codex rule under Mid-task handoff). No usable account exits 3.
 
 --account / SB_ACCOUNT / TOML pin are hard pins in that precedence: bypass Jev
 and usage selection, fail exit 3 if unavailable. Explicit family commands only

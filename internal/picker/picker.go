@@ -48,13 +48,14 @@ const (
 )
 
 // holdCodex marks every Codex account that must not stand in for a primary that
-// is signed out, of unknown login, cooling down or exhausted.
+// is cooling down or exhausted. A signed-out or unknown-login primary has hit no
+// limit, so the other accounts rank as usual.
 func holdCodex(reg provider.Registry, candidates []Candidate) {
 	primary := reg.CodexPrimary()
 	limited := false
 	for _, c := range candidates {
 		if c.account == primary {
-			limited = c.Login == nil || !*c.Login || c.Cooldown || c.Exhausted
+			limited = c.Cooldown || c.Exhausted
 		}
 	}
 	if !limited {
@@ -67,7 +68,7 @@ func holdCodex(reg provider.Registry, candidates []Candidate) {
 		}
 		skip := skipCodexSibling
 		if c.account == primary {
-			// A cooldown or sign-out already shows in its own fields.
+			// A cooldown already shows in its own field.
 			if !c.Exhausted {
 				continue
 			}

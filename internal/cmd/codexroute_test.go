@@ -3,6 +3,8 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,14 +133,25 @@ func TestCodexRouteSignedOutPrimary(t *testing.T) {
 	signed := profileProbe{map[string]bool{"codex/personal": true, "claude/work": true}}
 	for name, probe := range map[string]App{"signed out": {Probe: signed}, "unknown login": {Probe: unknownPrimary{}}} {
 		t.Run(name, func(t *testing.T) {
-			a, _ := routeApp(t, "", usage.Unsupported{})
+			for _, config := range []string{"", hopOn} {
+				a, _ := routeApp(t, config, usage.Unsupported{})
+				a.Probe = probe.Probe
+				for _, args := range append([][]string{{"codex"}}, taskCommands...) {
+					picks(t, a, "codex/personal", args...)
+				}
+				// Codex stays among the classifier's choices.
+				var offered []string
+				a.Env, a.Classifier = a.Env[:1], recordingClassifier{&offered}
+				picks(t, a, "codex/personal", "fix bug")
+				if !slices.Contains(offered, "codex") {
+					t.Fatal(offered)
+				}
+			}
+			// A cooldown still counts when the primary is also signed out.
+			a, _ := routeApp(t, "", usage.Unsupported{}, "codex/work")
 			a.Probe = probe.Probe
 			picks(t, a, "claude/work", "fix bug")
 			picks(t, a, "", "codex")
-			a, _ = routeApp(t, hopOn, usage.Unsupported{})
-			a.Probe = probe.Probe
-			picks(t, a, "codex/personal", "fix bug")
-			picks(t, a, "codex/personal", "codex")
 		})
 	}
 }
@@ -241,14 +254,44 @@ func TestCodexRouteExecAndMCP(t *testing.T) {
 	}
 }
 
-// Mid-task handoff keeps its own Codex rule: a job that has hit no Codex limit
-// may still hand off into Codex while the primary is cooling down.
-func TestCodexRouteLeavesHandoffAlone(t *testing.T) {
-	r := newHandoffRig(t, "default = 'claude'", "claude/work claude/personal")
-	if r.run("cooldown", "codex/work", "--duration", "1h") != 0 {
-		t.Fatal(r.diag.String())
+// A job that has hit no Codex limit follows the primary rule when it hands off.
+func TestCodexRouteHandoffTarget(t *testing.T) {
+	const claude = "claude/work claude/personal"
+	const note = "(Codex primary codex/work is limited, so no Codex account is used: [handoff] codex_account_hop is off)"
+	for _, limit := range []string{"cooled", "exhausted"} {
+		for _, hop := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s hop=%v", limit, hop), func(t *testing.T) {
+				config := "default = 'claude'\n"
+				if hop {
+					config += hopOn
+				}
+				r := newHandoffRig(t, config, claude)
+				if limit == "exhausted" {
+					r.app.UsageSource = profileUsage{"codex/work": 99, "codex/personal": 10}
+				} else if r.run("cooldown", "codex/work", "--duration", "1h") != 0 {
+					t.Fatal(r.diag.String())
+				}
+				if hop {
+					r.exec(0, claude+" codex/personal")
+					return
+				}
+				r.exec(1, claude)
+				r.says("sb: handoff stopped: no eligible account to continue from claude/personal " + note)
+			})
+		}
 	}
-	r.exec(0, "claude/work claude/personal codex/personal")
+	t.Run("moves on to the next family", func(t *testing.T) {
+		r := newHandoffRig(t, "default = 'claude'\nallow_metered_fallback = true", claude)
+		if r.run("cooldown", "codex/work", "--duration", "1h") != 0 {
+			t.Fatal(r.diag.String())
+		}
+		r.exec(0, claude+" grok/cli")
+	})
+	t.Run("signed-out primary is not limited", func(t *testing.T) {
+		r := newHandoffRig(t, "default = 'claude'", claude)
+		r.app.Probe = profileProbe{map[string]bool{"claude/work": true, "claude/personal": true, "codex/personal": true}}
+		r.exec(0, claude+" codex/personal")
+	})
 }
 
 // Run with: go test -v -run TestDemoCodexRouteOptIn ./...

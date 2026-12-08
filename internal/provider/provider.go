@@ -176,8 +176,8 @@ func (r Registry) Auto(a Account) bool {
 }
 
 // CodexPrimary is the first configured Codex account (zero if there is none).
-// Unless codex_account_hop is set, automatic selection of a new run uses Codex
-// only while this account is not limited.
+// Unless codex_account_hop is set, automatic selection (new runs and handoff
+// targets) uses no Codex account while this one is cooled or exhausted.
 func (r Registry) CodexPrimary() Account {
 	for _, s := range r {
 		if s.Tool == "codex" {
