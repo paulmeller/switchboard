@@ -34,7 +34,11 @@ type handoffStep struct {
 // last child's.
 func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, order []string, pick provider.Account) int {
 	// An interrupt or termination of sb ends the job; it must not start another.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	parent := context.Background()
+	if a.acpContext != nil {
+		parent = a.acpContext
+	}
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer stop()
 
 	job, prompt, max := pick.Tool, c.Run.Task, conf.Handoff.MaxHandoffs
@@ -96,7 +100,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		prompt = handoff.Briefing{
 			Task: c.Run.Task, Previous: pick.ID(), Kind: run.limit.kind, Reset: reset,
 			Number: n + 1, Max: max,
-			Git: handoff.ReadGit(ctx, a.Env), Output: run.stdout,
+			Git: handoff.ReadGitDir(ctx, a.Env, a.acpDir), Output: run.stdout,
 		}.Text(conf.Handoff.BriefingMaxBytes)
 		if ctx.Err() != nil {
 			return run.code

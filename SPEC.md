@@ -334,3 +334,27 @@ status is the command's. Exit codes: 0 ok, 1 failure/ambiguous session labels,
 `type=rex_job`, `family=rex` with repo, job, session_id, window_id, exit_code,
 duration_ms and argv_sha256 only (never command text); readers, tune and feedback
 ignore it. Tests use a fake rex binary only.
+
+## ACP agent (sb acp)
+
+`sb acp` serves newline-delimited JSON-RPC 2.0 over stdio as an ACP agent.
+It accepts `initialize` (protocol version 1), `session/new` (an existing absolute
+`cwd`; `mcpServers` ignored), `session/prompt` (text blocks), and the
+`session/cancel` notification. Initialization is not required before other
+methods. Each session permits one prompt at a time. Each prompt is a fresh
+routed headless execution; bounded in-memory prior turns are replayed as text,
+not resumed as a CLI session. Routing, pins, cooldowns and handoff apply.
+
+Child stdout is wrapped in `session/update` notifications with `sessionId` and
+`update: {sessionUpdate: "agent_message_chunk", content: {type: "text", text}}`.
+Only JSON-RPC messages appear on stdout; diagnostics and child stderr go to
+stderr. Prompt responses use `stopReason: "end_turn"`, or `"cancelled"` when
+cancelled. Cancellation kills the directly launched child; subprocesses it
+spawns may survive. Failed routed runs emit a generic safe failure chunk and
+return `end_turn`. Parse errors use -32700, unknown requests -32601, invalid
+parameters or a busy session -32602, and session ID generation failure -32603.
+Unknown notifications are ignored. `--dry-run` is rejected with exit 2.
+
+The spike has no tool calls, diffs, plans, permission requests, client filesystem
+or terminal capabilities, session/load, authentication, modes, or MCP server
+passthrough. CLI output may arrive late or in one chunk.

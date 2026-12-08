@@ -30,11 +30,17 @@ func (h *head) Write(p []byte) (int, error) {
 // locks, so the index is not rewritten, and runs no fsmonitor, external diff or
 // textconv program. git's diagnostics are discarded.
 func ReadGit(ctx context.Context, env []string) *GitState {
+	return ReadGitDir(ctx, env, "")
+}
+
+// ReadGitDir reads git state in the supplied working directory.
+func ReadGitDir(ctx context.Context, env []string, dir string) *GitState {
 	run := func(args ...string) ([]byte, bool) {
 		ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 		defer cancel()
 		c := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false"}, args...)...)
 		c.Env = env
+		c.Dir = dir
 		c.WaitDelay = time.Second
 		var out head
 		c.Stdout = &out

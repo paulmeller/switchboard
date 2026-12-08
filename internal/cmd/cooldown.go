@@ -57,6 +57,14 @@ func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []strin
 	capture := headless || !a.terminal()
 	run := a.Execute
 	var outTail, errTail provider.Tail
+	if run == nil && a.acpContext != nil {
+		out, errOut := a.Out, a.Err
+		if conf.Cooldown.Auto {
+			out = io.MultiWriter(&outTail, out)
+			errOut = io.MultiWriter(&errTail, errOut)
+		}
+		run = provider.RunWithContext(a.acpContext, a.acpDir, a.In, out, errOut)
+	}
 	if run == nil && capture {
 		if conf.Cooldown.Auto {
 			run = provider.RunTee(a.In, a.Out, a.Err, &outTail, &errTail)

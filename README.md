@@ -75,6 +75,32 @@ sb --dry-run 'refactor the config parser'
 sb 'implement the parser'
 ```
 
+## Use sb as an ACP agent (Zed)
+
+Run `sb acp` as an ACP agent for Zed. Each prompt is routed through the same
+headless execution, account selection, cooldowns and handoff as `sb exec`.
+Configure Zed's `settings.json` ([Custom Agents](https://zed.dev/docs/ai/external-agents)):
+
+```json
+{"agent_servers": {"switchboard": {"type": "custom", "command": "sb", "args": ["acp"], "env": {}}}}
+```
+
+Use the full path to `sb` if it is not on Zed's PATH. Zed's `dev: open acp
+logs` command helps debug. `mcpServers` supplied by the client are ignored.
+`--config`, `--no-log`, `--account`, and `SB_ACCOUNT` apply; `--dry-run` is
+rejected. Requests before initialization are accepted. A routing or launch
+failure produces a generic message and ends the turn. Cancellation kills the
+direct child; its subprocesses may survive.
+
+**Limitations (spike)**
+
+- Text only; no tool calls, diffs, plans, permissions, client filesystem or terminal.
+- No session/load, authentication, modes, or MCP server passthrough.
+- Each turn is a fresh routed run with bounded replayed context, not a resumed CLI session.
+- No streaming of tool activity. Output is whatever the CLI prints in headless
+  mode; some CLIs print little until the end, so chunks can arrive late or in one piece.
+- One prompt at a time per session.
+
 ## Profiles & Accounts
 
 Declare your accounts in `$XDG_CONFIG_HOME/switchboard/config.toml` (default

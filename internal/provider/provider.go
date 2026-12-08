@@ -324,8 +324,13 @@ type Runner func(string, []string, []string) (int, error)
 
 // RunWithIO returns a Runner bound to explicit stdio streams (for headless/MCP).
 func RunWithIO(in io.Reader, out, errOut io.Writer) Runner {
+	return RunWithContext(context.Background(), "", in, out, errOut)
+}
+
+func RunWithContext(ctx context.Context, dir string, in io.Reader, out, errOut io.Writer) Runner {
 	return func(path string, args, env []string) (int, error) {
-		c := exec.Command(path, args...)
+		c := exec.CommandContext(ctx, path, args...)
+		c.Dir = dir
 		c.Env, c.Stdin, c.Stdout, c.Stderr = env, in, out, errOut
 		// Only matters when out/errOut are not files (pipes are then used): do
 		// not wait forever on a background process still holding one open.
