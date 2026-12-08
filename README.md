@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/banner.jpg" alt="Switchboard: an octopus operator and robot agents at a vintage telephone exchange" width="100%"></p>
+
 # switchboard
 
 [![ci](https://github.com/paulmeller/switchboard/actions/workflows/ci.yml/badge.svg)](https://github.com/paulmeller/switchboard/actions/workflows/ci.yml)
