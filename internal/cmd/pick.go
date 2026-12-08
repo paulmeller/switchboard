@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"switchboard/internal/config"
 	"switchboard/internal/picker"
 	"switchboard/internal/provider"
 	"switchboard/internal/state"
@@ -20,7 +21,7 @@ func (a *App) pickAccount(c CLI) int {
 	if math.IsNaN(min) || math.IsInf(min, 0) || min < 0 || min > 100 {
 		return a.fail(2, "min-headroom must be between 0 and 100")
 	}
-	conf, err := a.loadConfig(c)
+	conf, err := config.Load(a.configPath(c), "", "")
 	if err != nil {
 		return a.fail(2, err.Error())
 	}
