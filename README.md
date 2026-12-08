@@ -266,7 +266,7 @@ apart; mutating calls are never retried.
    - Under-cap accounts with expiring quota (`harvest_window_hours`) come first
      so unused capacity isn't wasted.
    - Next come under-cap accounts ordered by most remaining headroom, then
-     unknown-usage accounts, then exhausted accounts.
+     unknown-usage accounts; exhausted accounts are excluded.
    - Exhausted/unavailable flat-rate subscriptions (`claude`, `codex`, `agy`)
      never fall back to metered `grok` unless `allow_metered_fallback = true`
      or `grok` is explicitly selected.

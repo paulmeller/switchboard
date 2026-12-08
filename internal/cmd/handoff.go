@@ -111,11 +111,15 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			reset = sydneyClock(run.limit.reset, time.Now())
 			detail += ", resets " + reset
 		}
-		prompt = handoff.Briefing{
-			Task: c.Run.Task, Previous: pick.ID(), Kind: run.limit.kind, Reset: reset,
-			Number: n + 1, Max: max,
-			Git: handoff.ReadGitDir(ctx, a.Env, a.acpDir), Output: run.stdout,
-		}.Text(conf.Handoff.BriefingMaxBytes)
+		if len(run.stdout) == 0 {
+			prompt = c.Run.Task
+		} else {
+			prompt = handoff.Briefing{
+				Task: c.Run.Task, Previous: pick.ID(), Kind: run.limit.kind, Reset: reset,
+				Number: n + 1, Max: max,
+				Git: handoff.ReadGitDir(ctx, a.Env, a.acpDir), Output: run.stdout,
+			}.Text(conf.Handoff.BriefingMaxBytes)
+		}
 		if ctx.Err() != nil {
 			return run.code
 		}

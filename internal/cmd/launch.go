@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -98,6 +99,7 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		}
 		return a.emit(c, result, []string{pick.ID() + "\t" + reason})
 	}
+	fmt.Fprintf(a.Err, "sb: using %s\n", pick.ID())
 	run, err := a.launchAndLog(c, conf, d, reg.Spec(pick), argv, false)
 	if err != nil {
 		return a.fail(1, err.Error())

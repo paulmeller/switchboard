@@ -29,6 +29,7 @@ type Row struct {
 	Source           *string        `json:"source"`
 	Error            *string        `json:"error"`
 	CheckedAt        string         `json:"checked_at"`
+	CooldownUntil    *string        `json:"cooldown_until"`
 }
 type Report struct {
 	SchemaVersion int    `json:"schema_version"`

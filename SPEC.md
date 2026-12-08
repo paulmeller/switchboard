@@ -216,8 +216,7 @@ five-hour); headroom is 100 minus binding used. The binding window has higher
 usage; equal usage binds to the sooner known reset. Any known window >=
 usage_exhausted_pct (default 95, finite 0..100) sets the exhausted flag; ignore
 extra windows. Rank under-cap accounts with headroom > 0, unknown usage (both
-windows null), exhausted accounts with headroom > 0, then fully used accounts
-(headroom <= 0). Exhausted accounts never beat an under-cap or unknown sibling.
+windows null). Exhausted accounts are excluded from automatic selection.
 
 Within the under-cap tier, harvest eligibility requires headroom >=
 harvest_min_headroom_pct (default 10, finite 0..100) and the binding window's own

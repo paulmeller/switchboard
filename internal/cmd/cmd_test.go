@@ -477,3 +477,30 @@ func TestStatusAndUsageListOnlyNamedClaudeProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaListsTopLevelCommands(t *testing.T) {
+	var out, diag bytes.Buffer
+	a := App{Out: &out, Err: &diag, Home: t.TempDir()}
+	if code := a.Run([]string{"schema", "--json"}); code != 0 {
+		t.Fatal(code)
+	}
+	var doc struct {
+		Commands struct {
+			Children []struct {
+				Name string `json:"name"`
+			} `json:"children"`
+		} `json:"commands"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, child := range doc.Commands.Children {
+		names[child.Name] = true
+	}
+	for _, name := range []string{"usage", "status", "exec", "rex", "acp"} {
+		if !names[name] {
+			t.Fatalf("missing %s", name)
+		}
+	}
+}

@@ -287,17 +287,31 @@ parsedVersion:
 			source = a.liveUsage(c, conf)
 		}
 		r, code := usage.Collect(background, source, reg, 5*time.Second, time.Now())
+		now := time.Now()
+		cooldowns, err := state.Load(state.Path(a.Home, a.value("XDG_STATE_HOME")))
+		if err != nil {
+			return a.fail(2, err.Error())
+		}
 		lines := []string{"Usage (read-only sources; login is not a credit claim)"}
-		for _, v := range r.Accounts {
+		for i := range r.Accounts {
+			v := &r.Accounts[i]
 			status := "available"
+			if (v.WeeklyUsedPct != nil && *v.WeeklyUsedPct >= conf.UsageExhaustedPct) || (v.FiveHourUsedPct != nil && *v.FiveHourUsedPct >= conf.UsageExhaustedPct) {
+				status = "exhausted"
+			}
+			if until := cooldowns[v.Tool+"/"+v.Profile]; until.After(now) {
+				t := until.Format(time.RFC3339)
+				v.CooldownUntil = &t
+				status = "cooldown until " + sydneyClock(until, now)
+			}
 			if v.Error != nil {
 				status = *v.Error
 			}
-			five := percent(v.FiveHourUsedPct)
+			five := usedPercent(v.FiveHourUsedPct)
 			if v.Extra["five_hour_window"] == "none" {
 				five = "none (Ultra)"
 			}
-			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s", v.Tool, v.Profile, percent(v.WeeklyUsedPct), five, status))
+			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s", v.Tool, v.Profile, usedPercent(v.WeeklyUsedPct), five, status))
 		}
 		if e := a.emit(c, r, lines); e != 0 {
 			return e
@@ -613,7 +627,7 @@ parsedVersion:
 				}
 				return *v
 			}
-			lines = append(lines, fmt.Sprintf("candidate\t%s\tlogin=%s\tcooldown=%t\tweekly=%s\tweekly_reset=%s\t5h=%s\t5h_reset=%s\texhausted=%t\theadroom=%s\tchosen=%t", v.Account, login, v.Cooldown, percent(v.Weekly), reset(v.WeeklyReset), percent(v.Five), reset(v.FiveReset), v.Exhausted, percent(v.Headroom), v.Chosen))
+			lines = append(lines, fmt.Sprintf("candidate\t%s\tlogin=%s\tcooldown=%t\tweekly=%s\tweekly_reset=%s\t5h=%s\t5h_reset=%s\texhausted=%t\theadroom=%s\tchosen=%t", v.Account, login, v.Cooldown, usedPercent(v.Weekly), reset(v.WeeklyReset), usedPercent(v.Five), reset(v.FiveReset), v.Exhausted, percent(v.Headroom), v.Chosen))
 		}
 		if headless {
 			note := "handoffs happen only at run time; this shows the first pick"
@@ -813,4 +827,11 @@ func (a *App) loadConfig(c CLI) (config.Config, error) {
 	return config.Load(a.configPath(c), a.value("SB_ACCOUNT"), c.Account,
 		config.Classifier{Provider: a.value("SB_CLASSIFIER_PROVIDER"), BaseURL: a.value("SB_CLASSIFIER_BASE_URL"), Model: a.value("SB_CLASSIFIER_MODEL")},
 		config.Classifier{Provider: c.ClassifierProvider, BaseURL: c.ClassifierBaseURL, Model: c.ClassifierModel})
+}
+
+func usedPercent(v *float64) string {
+	if v == nil {
+		return "null"
+	}
+	return "used:" + percent(v)
 }

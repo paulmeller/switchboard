@@ -138,7 +138,7 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 	for _, family := range order {
 		indexes := []int{}
 		for i, c := range candidates {
-			if c.account.Tool == family && c.Login != nil && *c.Login && !c.Cooldown && c.Skipped == nil {
+			if c.account.Tool == family && c.Login != nil && *c.Login && !c.Cooldown && !c.Exhausted && c.Skipped == nil {
 				indexes = append(indexes, i)
 			}
 		}

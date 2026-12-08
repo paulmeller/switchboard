@@ -57,7 +57,7 @@ Pinning:
 `error`, `cooldown_until`, `cooldown_kind`, `cooldown_source`, and
 `cooldown_set_by`. Login status does not imply usable credits.
 
-`sb usage` (`--plain` gives the same) rows have tool, profile, `weekly=<pct>`,
+`sb usage` (`--plain` gives the same) rows have tool, profile, `weekly=used:<pct>` (percentages are used),
 `five_hour=<pct>`, and status. JSON `accounts[]` includes `weekly_used_pct`,
 `five_hour_used_pct`, `weekly_resets_at`, `five_hour_resets_at`, `login_ok`,
 `error`, `source`, and `extra`. Null means unknown, not zero. Sources include
