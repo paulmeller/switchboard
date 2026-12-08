@@ -449,6 +449,10 @@ sb feedback last --family claude
 sb tune
 ```
 
+## Agent guide
+
+The agent guide lives in [skills/sb/SKILL.md](skills/sb/SKILL.md); `sb help --agent` prints it.
+
 ## Machine Output & Exit Codes
 
 Every reporting command supports `--json` (one JSON document on stdout) and
