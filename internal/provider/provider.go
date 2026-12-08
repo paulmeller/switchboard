@@ -175,6 +175,18 @@ func (r Registry) Auto(a Account) bool {
 	return true
 }
 
+// CodexPrimary is the first configured Codex account (zero if there is none).
+// Unless codex_account_hop is set, automatic selection (new runs and handoff
+// targets) uses no Codex account while this one is cooled or exhausted.
+func (r Registry) CodexPrimary() Account {
+	for _, s := range r {
+		if s.Tool == "codex" {
+			return s.Account
+		}
+	}
+	return Account{}
+}
+
 // ExpandHome resolves "~" or "~/" against home, leaving other paths unchanged.
 func ExpandHome(path, home string) string {
 	switch {

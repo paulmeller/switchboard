@@ -44,7 +44,7 @@ func TestExplicitFamilySelection(t *testing.T) {
 				var out, diag bytes.Buffer
 				home := t.TempDir()
 				now := time.Now()
-				workUsed, personalUsed := 97., 13.
+				workUsed, personalUsed := 92., 13.
 				soon, later := now.Add(time.Hour).Format(time.RFC3339), now.Add(7*24*time.Hour).Format(time.RFC3339)
 				src := &familyUsage{t: t, family: family, rows: map[string]usage.Data{
 					"work":     {Source: "fake", ObservedAt: now, Weekly: &workUsed, WeeklyReset: &soon},
@@ -133,7 +133,7 @@ func TestHarvestConfigSelection(t *testing.T) {
 			{"harvest_min_headroom_pct=31", "personal"},
 			{"harvest_window_hours=0", "personal"},
 			{"harvest_window_hours=0.5", "personal"},
-			{"usage_exhausted_pct=70", "personal"},
+			{"usage_exhausted_pct=70\n[handoff]\ncodex_account_hop=true", "personal"},
 		} {
 			t.Run(command[0]+"/"+tc.setting, func(t *testing.T) {
 				home := t.TempDir()
@@ -228,7 +228,7 @@ func TestExplicitFamilyCacheTTL(t *testing.T) {
 }
 
 func TestExplicitFamilyEligibility(t *testing.T) {
-	for _, blocked := range []string{"work cooldown", "family cooldown", "signed out", "unknown login"} {
+	for _, blocked := range []string{"work cooldown", "personal cooldown", "family cooldown", "signed out", "unknown login"} {
 		t.Run(blocked, func(t *testing.T) {
 			var out, diag bytes.Buffer
 			home := t.TempDir()
@@ -236,8 +236,10 @@ func TestExplicitFamilyEligibility(t *testing.T) {
 			cooldown := state.State{}
 			if strings.Contains(blocked, "cooldown") {
 				signed["codex/work"], signed["codex/personal"] = true, true
-				cooldown["codex/work"] = time.Now().Add(time.Hour)
-				if blocked == "family cooldown" {
+				if blocked != "personal cooldown" {
+					cooldown["codex/work"] = time.Now().Add(time.Hour)
+				}
+				if blocked != "work cooldown" {
 					cooldown["codex/personal"] = time.Now().Add(time.Hour)
 				}
 				if err := state.Save(state.Path(home, ""), cooldown); err != nil {
@@ -249,7 +251,7 @@ func TestExplicitFamilyEligibility(t *testing.T) {
 				a.Probe = unknownProbe{}
 			}
 			want := 3
-			if blocked == "work cooldown" {
+			if blocked == "personal cooldown" {
 				want = 0
 			}
 			if code := a.Run([]string{"--dry-run", "codex"}); code != want {
@@ -263,7 +265,7 @@ func TestExplicitFamilyEligibility(t *testing.T) {
 				if records[0].Family != "" || records[0].Account != "" {
 					t.Fatal("failed family selection fell through")
 				}
-			} else if records[0].Account != "codex/personal" {
+			} else if records[0].Account != "codex/work" {
 				t.Fatal("cooldown ignored")
 			}
 		})

@@ -222,6 +222,8 @@ apart; mutating calls are never retried.
    - Exhausted/unavailable flat-rate subscriptions (`claude`, `codex`, `agy`)
      never fall back to metered `grok` unless `allow_metered_fallback = true`
      or `grok` is explicitly selected.
+   - Another Codex account does not stand in for a limited first (primary) one
+     unless `codex_account_hop = true` (see [Mid-task handoff](#mid-task-handoff)).
 4. **Headless & Grokbot MCP integration:**
    - `sb exec "<task>"` runs the selected CLI non-interactively (`claude -p`,
      `codex exec`, `agy --print`, or `grok -p`) so scripts and orchestrators
@@ -331,9 +333,19 @@ an OpenAI staff member wrote "You should not be using multiple accounts to
 circumvent the rate limits of your subscription plan." So after a Codex limit,
 `sb` does not hand the job to another Codex account (directly or later in the
 chain); it moves to another family, such as Claude. `codex_account_hop = true`
-allows it. Codex limits still set cooldowns either way. This setting covers
-handoff only: a **new** `sb` command routes as usual and may pick your other
-Codex account while the first is cooling down.
+allows it. Codex limits still set cooldowns either way.
+
+The same setting covers **new** runs (`sb "<task>"`, `sb run`, `sb exec`, MCP
+`sb_exec` and `sb_route`, `sb classify`, `sb codex`) and handoff targets. The
+first configured Codex account is the **primary** (`codex/work` by default).
+While it is cooling down, or at `usage_exhausted_pct` on a known window, no Codex
+account is picked automatically: task routing and handoff move to another family,
+or stop with no eligible account (`sb codex` exits `3`). A primary that is merely
+signed out (or of unknown login) is not limited, so your other Codex accounts are
+used as usual, as they are while the primary is fine. Pins (`--account`,
+`SB_ACCOUNT`, TOML `pin`, `sb codex personal`) are unaffected. `--json`
+candidates explain a held account in `skipped`. `codex_account_hop = true` lets
+another account stand in for a limited primary.
 
 **No handoff** for pinned runs (`--account`, `SB_ACCOUNT`, TOML `pin`; `sb` says
 so), for interactive launches (`sb "<task>"`, `sb claude`, ...), when `sb` is

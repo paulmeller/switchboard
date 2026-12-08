@@ -67,7 +67,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		}
 		codexLimited = codexLimited || pick.Tool == "codex"
 		codex := !codexLimited || conf.Handoff.CodexAccountHop
-		next, err := a.nextAccount(ctx, c, conf, handoff.Families(order, pick.Tool, job, conf.AllowMeteredFallback, codex), tried)
+		next, held, err := a.nextAccount(ctx, c, conf, handoff.Families(order, pick.Tool, job, conf.AllowMeteredFallback, codex), tried)
 		if ctx.Err() != nil {
 			return run.code
 		}
@@ -79,8 +79,11 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		if !next.Valid() {
 			a.logDecision(c, conf, decision.Decision{Source: "rules", Reason: why + "; no eligible account"})
 			note := ""
-			if !codex {
+			switch {
+			case !codex:
 				note = " (other Codex accounts are not used: [handoff] codex_account_hop is off)"
+			case held:
+				note = " (Codex primary " + conf.Registry.CodexPrimary().ID() + " is limited, so no Codex account is used: [handoff] codex_account_hop is off)"
 			}
 			fmt.Fprintf(a.Err, "sb: handoff stopped: no eligible account to continue from %s%s; exit status %d\n", pick.ID(), note, run.code)
 			return run.code
@@ -111,12 +114,13 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 
 // nextAccount applies routing's own eligibility and ranking to each family in
 // turn, skipping accounts this job already used. Only auto-eligible accounts are
-// considered, so shared quota pool rules hold. A zero account means none.
-func (a *App) nextAccount(ctx context.Context, c CLI, conf config.Config, families []string, tried map[string]bool) (provider.Account, error) {
+// considered, so shared quota pool rules hold. A zero account means none; held
+// then says the Codex primary rule withheld a signed-in account.
+func (a *App) nextAccount(ctx context.Context, c CLI, conf config.Config, families []string, tried map[string]bool) (next provider.Account, held bool, err error) {
 	statePath := state.Path(a.Home, a.value("XDG_STATE_HOME"))
 	s, err := state.Load(statePath)
 	if err != nil {
-		return provider.Account{}, err
+		return provider.Account{}, false, err
 	}
 	probe := a.Probe
 	if probe == nil {
@@ -134,12 +138,15 @@ func (a *App) nextAccount(ctx context.Context, c CLI, conf config.Config, famili
 			continue
 		}
 		rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
-		pick, _, _ := picker.Pick(conf.Registry, []string{family}, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now)
+		// The Codex primary rule covers handoff targets too. Separately, the
+		// families passed in omit Codex once this job has hit a Codex limit.
+		pick, _, _ := picker.Pick(conf.Registry, []string{family}, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
 		if pick.Valid() {
-			return pick, nil
+			return pick, false, nil
 		}
+		held = held || (family == "codex" && codexNote(conf, statuses, s, now) != "")
 	}
-	return provider.Account{}, nil
+	return provider.Account{}, held, nil
 }
 
 func handoffContract() map[string]any {
@@ -147,7 +154,7 @@ func handoffContract() map[string]any {
 		"applies_to":    "sb exec and MCP sb_exec, unpinned, when a run ends on a detected rate or usage limit (needs [cooldown] auto); never on --dry-run",
 		"config":        map[string]any{"enabled": true, "max_handoffs": 2, "codex_account_hop": false, "briefing_max_bytes": 8192},
 		"order":         []string{"other eligible accounts in the same family, usual ranking", "other families in the usual fallback order; never into agy; grok only if selected or allow_metered_fallback"},
-		"codex":         "after a Codex limit no other Codex account is used unless codex_account_hop",
+		"codex":         "after a Codex limit no other Codex account is used unless codex_account_hop; the same key keeps a cooled or exhausted Codex primary from being replaced, in new runs and handoff targets (classification_contract.candidates)",
 		"exit_status":   "the last child's, including when no account is left or max_handoffs is reached; 3 stays 'nothing could be launched'",
 		"stderr":        "sb: handoff <n>/<max> <from> -> <to> (<kind>[, resets <time>])",
 		"briefing":      "in memory and the next child's argv only; never written by sb",
