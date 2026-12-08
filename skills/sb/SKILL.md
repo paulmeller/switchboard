@@ -10,47 +10,60 @@ description: Use this when you need to run a coding agent (Claude, Codex, Grok, 
 sb exec 'implement the parser'
 # Preview the pick and candidates without launching or writing a decision log.
 sb --dry-run --no-log exec 'implement the parser'
-# Pin a headless run to one account (SB_ACCOUNT also sets the pin).
-sb --account codex/work exec 'implement the parser'
-# Preview a positional profile pin on a family command.
-sb --dry-run --no-log codex personal
-# Launch interactively with a pinned profile and pass arguments to Claude.
+# Pin a headless routed run to one account.
+sb --account claude/personal exec 'implement the parser'
+# Preview a family command's profile pin (sb flags go before the family name).
+sb --dry-run --no-log claude personal
+# Launch the claude CLI on a pinned profile, passing it the args after `--`.
 sb claude personal -- --model sonnet
 # Inspect logins, cooldowns and usage.
 sb status
 sb usage --json
-# Inspect or clear a local cooldown.
+# WRITES: put an account on a manual cooldown (default 1h; replaces any current
+# one). This does not inspect it; use `sb status` for that.
 sb cooldown codex/work
+# WRITES: clear an account's cooldown.
 sb cooldown codex/work --clear
 # Serve an ACP agent over stdio.
 sb acp
 ```
 
-`sb exec` uses headless CLI modes: `claude -p`, `codex exec`, `agy --print`,
- or `grok -p`. Rules or the optional classifier choose a family; eligible
-signed-in accounts outside cooldown are ranked by headroom, with expiring
-quota sometimes preferred. Unknown usage is eligible. A dry run may append a
-decision log unless `--no-log` is set. Bare `sb 'task'` and `sb run 'task'`
-launch interactively. A classifier can send task text to its configured endpoint.
+`sb exec` uses headless CLI modes: `claude -p`, `codex exec`, `agy --print`, or
+`grok -p`. Rules or the optional classifier choose a family; its signed-in
+accounts outside cooldown are ranked by headroom, but under-cap accounts whose
+quota resets within `harvest_window_hours` come first. Unknown usage is
+eligible. A dry run may append a decision log unless `--no-log` is set. Bare
+`sb 'task'` and `sb run 'task'` launch interactively. A classifier can send task
+text to its configured endpoint.
 
-Global flags belong before family commands: arguments after the family name are
-passed to the CLI, except a leading configured profile pins that account. Use
-`--` to pass subsequent arguments unchanged. `sb codex personal` is an
-interactive/passthrough launch, not `sb exec`; use `--account` for a pinned
-headless run. Pinned runs never hand off.
+Pinning:
 
-`sb status --plain` has tab-separated tool, profile, login (`signed-in`,
-`signed-out`, `unknown`), diagnostic (`-` if none), and cooldown (`-` or
-`cooldown until ...`) columns. JSON has `accounts[]` with `login_ok`, `error`,
-`cooldown_until`, `cooldown_kind`, `cooldown_source`, and `cooldown_set_by`.
-Login status does not imply usable credits.
+- Headless routed run: `sb --account claude/personal exec '<task>'`, or set
+  `SB_ACCOUNT=claude/personal`. A pinned account that is signed out or in
+  cooldown gives exit 3; it is not replaced.
+- Family command: `sb claude personal -- --model sonnet` pins claude/personal
+  and launches the claude CLI with the args after `--`. This is an
+  interactive/passthrough launch, not a routed `sb exec`. It does not check
+  login or cooldown first, and `SB_ACCOUNT` does not apply to it.
+- Preview a family command's account with
+  `sb --dry-run --no-log claude personal`. sb's own flags must come BEFORE the
+  family name, because anything after it goes to the CLI (except a leading
+  configured profile, which is the pin).
+- Pinned runs never hand off.
 
-`sb usage --plain` rows have tool, profile, `weekly=<pct>`, `five_hour=<pct>`,
-and status. JSON `accounts[]` includes `weekly_used_pct`, `five_hour_used_pct`,
-`weekly_resets_at`, `five_hour_resets_at`, `login_ok`, `error`, `source`, and
-`extra`. Null means unknown, not zero. Sources include read-only live usage and
-cached snapshots; unavailable data stays null. Grok CLI can't report plan usage
-headlessly. Claude Ultra may show `five_hour=none (Ultra)`.
+`sb status` (`--plain` gives the same) has tab-separated tool, profile, login
+(`signed-in`, `signed-out`, `unknown`), diagnostic (`-` if none), and cooldown
+(`-` or `cooldown until ...`) columns. JSON has `accounts[]` with `login_ok`,
+`error`, `cooldown_until`, `cooldown_kind`, `cooldown_source`, and
+`cooldown_set_by`. Login status does not imply usable credits.
+
+`sb usage` (`--plain` gives the same) rows have tool, profile, `weekly=<pct>`,
+`five_hour=<pct>`, and status. JSON `accounts[]` includes `weekly_used_pct`,
+`five_hour_used_pct`, `weekly_resets_at`, `five_hour_resets_at`, `login_ok`,
+`error`, `source`, and `extra`. Null means unknown, not zero. Sources include
+read-only live usage and cached snapshots; unavailable data stays null. Grok CLI
+can't report plan usage headlessly. Claude Ultra may show
+`five_hour=none (Ultra)`.
 
 ACP clients such as Zed can use sb as an agent; each prompt is a routed `sb exec`
 run and replies stream as `agent_message_chunk` text. In Zed `settings.json`:
@@ -77,7 +90,8 @@ Exit codes:
 - `1`: sb operational failure or a child exit of 1. Read sb's `sb: ...` stderr
   lines for the account and reason where available, and check `sb status`.
 - `2`: invalid arguments or config; fix the command or config before retrying.
-- `3`: no eligible signed-in account was launched. Run `sb status` and
+- `3`: no eligible signed-in account; nothing was launched (includes a pinned
+  routed run whose account is signed out or in cooldown). Run `sb status` and
   `sb usage --json`; wait for a cooldown/reset or pin another signed-in account
   with `--account`.
 - Other codes are the child's own exit status, such as 128 plus a signal.
