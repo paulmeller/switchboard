@@ -443,11 +443,11 @@ func TestStatuslineRequiresNamedProfile(t *testing.T) {
 		home := t.TempDir()
 		var out, diag bytes.Buffer
 		a := App{In: strings.NewReader(payload), Out: &out, Err: &diag, Home: home, Env: env}
-		if code := a.Run([]string{"statusline"}); code != 2 || !strings.Contains(diag.String(), "named claude profile") {
+		if code := a.Run([]string{"statusline"}); code != 0 || diag.Len() != 0 || out.Len() != 0 {
 			t.Fatalf("env %v: code %d diag %q", env, code, diag.String())
 		}
-		if _, err := os.Stat(filepath.Join(usage.SnapshotDir(home, ""), "claude-plain.json")); err == nil {
-			t.Fatal("plain snapshot written")
+		if entries, _ := os.ReadDir(usage.SnapshotDir(home, "")); len(entries) != 0 {
+			t.Fatal("snapshot written without a named profile")
 		}
 	}
 	var out, diag bytes.Buffer

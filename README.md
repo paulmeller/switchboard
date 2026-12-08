@@ -165,7 +165,9 @@ quota_pool = "shared-pool-id"
 - **Claude `statusLine` fallback:** if the live read fails, `sb` uses the last
   statusline snapshot. To record snapshots, add
   `"statusLine": {"type": "command", "command": "sb statusline"}` to the
-  account's `settings.json`.
+  account's `settings.json`. Without a resolvable named profile
+  (`SB_ACTIVE_ACCOUNT`, matching `CLAUDE_CONFIG_DIR` or an argument) it records
+  nothing and exits 0, so the status line never fails.
 - **Antigravity (`agy`)** uses one implicit `agy/personal` until you declare any
   `agy/...` entries. Accounts sharing a `quota_pool` share one allowance:
   automatic selection only ever considers the first configured member, so `sb`

@@ -75,7 +75,7 @@ type CLI struct {
 	} `cmd:"" help:"Sign in to a configured account using the genuine CLI."`
 	Rex        RexCmd `cmd:"" help:"One Rex session per repo; each job is a named window. Example: sb rex run --repo borderproof --job lint -- make lint"`
 	Statusline struct {
-		Profile string `arg:"" optional:"" help:"Optional Claude profile name (defaults to SB_ACTIVE_ACCOUNT or the profile matching CLAUDE_CONFIG_DIR; required if neither resolves)."`
+		Profile string `arg:"" optional:"" help:"Optional Claude profile name (defaults to SB_ACTIVE_ACCOUNT or the profile matching CLAUDE_CONFIG_DIR; if neither resolves nothing is recorded and it exits 0)."`
 	} `cmd:"" help:"Read Claude Code statusLine JSON from stdin and record normalized rate-limit snapshots."`
 }
 type App struct {
@@ -697,7 +697,9 @@ func (a *App) recordStatusline(c CLI) int {
 		}
 	}
 	if profile == "" {
-		return a.fail(2, "statusline needs a named claude profile: pass one, set SB_ACTIVE_ACCOUNT=claude/<profile>, or run under a configured CLAUDE_CONFIG_DIR")
+		// No named profile resolves (e.g. a plain interactive session): a status
+		// line must never fail, so record nothing and succeed.
+		return 0
 	}
 	data, err := usage.ParseStatusline(raw, time.Now())
 	if err != nil {
