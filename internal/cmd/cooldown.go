@@ -68,9 +68,9 @@ func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []strin
 	}
 	if run == nil && capture {
 		if conf.Cooldown.Auto {
-			run = provider.RunTee(a.In, a.Out, a.Err, &outTail, &errTail)
+			run = provider.RunTeeIn(a.childDir, a.In, a.Out, a.Err, &outTail, &errTail)
 		} else {
-			run = provider.RunWithIO(a.In, a.Out, a.Err)
+			run = provider.RunWithContext(context.Background(), a.childDir, a.In, a.Out, a.Err)
 		}
 	}
 	start := time.Now()

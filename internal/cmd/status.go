@@ -2,14 +2,14 @@ package cmd
 
 import (
 	"context"
-	"path/filepath"
+	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
 
 	"switchboard/internal/config"
 	"switchboard/internal/provider"
-	"switchboard/internal/state"
 	"switchboard/internal/usage"
 )
 
@@ -89,13 +89,17 @@ func (h health) describe(now time.Time) string {
 }
 
 // healthSource is the quota source for status. A fake probe without a fake
-// source (tests) reads nothing rather than the real CLIs.
-func (a *App) healthSource(c CLI, conf config.Config) usage.Source {
+// source (tests) reads nothing rather than the real CLIs. refresh bypasses the
+// Claude and Grok read caches but still renews them.
+func (a *App) healthSource(c CLI, conf config.Config, refresh bool) usage.Source {
 	if a.UsageSource != nil {
 		return a.UsageSource
 	}
 	if a.Probe != nil {
 		return usage.Sources{}
+	}
+	if refresh {
+		conf.ClaudeUsageCacheTTL = "1ns"
 	}
 	return a.liveUsage(c, conf)
 }
@@ -139,38 +143,37 @@ func (a *App) probeConcurrently(ctx context.Context, reg provider.Registry) []pr
 type statusEntry struct {
 	statusRow
 	health
+	statusQuota
+	// Remaining is what is left of the binding window.
+	Remaining *float64 `json:"remaining_pct"`
+	QuotaAge  *int64   `json:"quota_age_seconds"`
 }
 
-// gatherStatus probes logins and reads quota for accounts not signed out.
-func (a *App) gatherStatus(ctx context.Context, c CLI, conf config.Config, now time.Time) []statusEntry {
-	statuses := a.probeConcurrently(ctx, conf.Registry)
-	needed := []usage.Row{}
-	for _, row := range usage.Rows(conf.Registry) {
-		for _, st := range statuses {
-			if st.Tool == row.Tool && st.Profile == row.Profile && st.LoginOK != nil && *st.LoginOK {
-				needed = append(needed, row)
-			}
-		}
+// statusEntries adds the live cooldowns and derived fields to a snapshot.
+func (a *App) statusEntries(snapshot statusSnapshot, now time.Time) []statusEntry {
+	statuses := []provider.Status{}
+	for _, p := range snapshot.Accounts {
+		account, _ := provider.ParseID(p.Account)
+		statuses = append(statuses, provider.Status{Account: account, LoginOK: p.LoginOK, EmailDomain: p.EmailDomain, Error: p.Error})
 	}
-	rows := readUsage(ctx, a.healthSource(c, conf), needed, now)
 	cooled, _ := a.withCooldowns(statuses)
 	out := []statusEntry{}
-	for _, st := range cooled {
-		var reading *usage.Row
-		for i := range rows {
-			if rows[i].Tool == st.Tool && rows[i].Profile == st.Profile {
-				reading = &rows[i]
+	for i, st := range cooled {
+		q := snapshot.Accounts[i].Quota
+		entry := statusEntry{statusRow: st, statusQuota: q}
+		row := usage.Row{WeeklyUsedPct: q.Weekly, WeeklyResetsAt: q.WeeklyReset, FiveHourUsedPct: q.Five, FiveHourResetsAt: q.FiveReset, BlockedReason: q.Blocked}
+		entry.health = accountHealth(st, &row, now)
+		if used, known := bindingUsed(row); known {
+			left := math.Round((100-used)*100) / 100
+			entry.Remaining = &left
+		}
+		if q.CheckedAt != nil {
+			if at, err := time.Parse(time.RFC3339, *q.CheckedAt); err == nil {
+				age := max(0, int64(now.Sub(at).Seconds()))
+				entry.QuotaAge = &age
 			}
 		}
-		out = append(out, statusEntry{st, accountHealth(st, reading, now)})
-	}
-	if !c.DryRun {
-		path := filepath.Join(filepath.Dir(state.Path(a.Home, a.value("XDG_STATE_HOME"))), "usage-last-good.json")
-		history := usage.LoadHistory(path)
-		history.Add(rows, now)
-		if len(history) > 0 {
-			history.Save(path)
-		}
+		out = append(out, entry)
 	}
 	return out
 }
@@ -180,10 +183,22 @@ func (a *App) statusReport(c CLI) int {
 	if err != nil {
 		return a.fail(2, err.Error())
 	}
+	snapshot, cached := a.statusSnapshot(context.Background(), c, conf, c.Status.Refresh)
 	now := time.Now()
-	entries := a.gatherStatus(context.Background(), c, conf, now)
+	entries := a.statusEntries(snapshot, now)
+	age := int64(0)
+	if cached {
+		age = int64(now.Sub(snapshot.CheckedAt).Seconds())
+	}
+	ttl, _ := time.ParseDuration(conf.StatusCacheTTL)
+	seconds := func(v *int64) string {
+		if v == nil {
+			return "-"
+		}
+		return (time.Duration(*v) * time.Second).String()
+	}
 	lines := []string{}
-	table := [][]string{{"Tool", "Account", "Health", "Login", "Cooldown", "Domain", "Note"}}
+	table := [][]string{{"Tool", "Account", "Health", "Left", "Login", "Cooldown", "Age", "Domain", "Note"}}
 	code := 0
 	for _, r := range entries {
 		login := "unknown"
@@ -198,17 +213,24 @@ func (a *App) statusReport(c CLI) int {
 			code, diagnostic = 1, *r.Error
 		}
 		cooldown := a.cooldownColumn(r.statusRow, now)
-		domain := "-"
+		domain, left := "-", "-"
 		if r.EmailDomain != nil {
 			domain = *r.EmailDomain
 		}
-		table = append(table, []string{r.Tool, r.Profile, r.describe(now), login, strings.TrimPrefix(cooldown, "cooldown "), domain, diagnostic})
-		lines = append(lines, r.Tool+"\t"+r.Profile+"\t"+login+"\t"+diagnostic+"\t"+cooldown+"\tdomain="+domainText(r.EmailDomain)+"\thealth="+r.Health)
+		if r.Remaining != nil {
+			left = percent(r.Remaining)
+		}
+		table = append(table, []string{r.Tool, r.Profile, r.describe(now), left, login, strings.TrimPrefix(cooldown, "cooldown "), seconds(r.QuotaAge), domain, diagnostic})
+		lines = append(lines, r.Tool+"\t"+r.Profile+"\t"+login+"\t"+diagnostic+"\t"+cooldown+"\tdomain="+domainText(r.EmailDomain)+"\thealth="+r.Health+"\tleft="+percent(r.Remaining)+fmt.Sprintf("\tcache_age=%ds", age))
 	}
 	if !c.JSON && !c.Plain {
 		lines = alignedTable(table)
+		if cached {
+			a.diagnostic(fmt.Sprintf("cached %s ago; sb status --refresh probes again", seconds(&age)))
+		}
 	}
-	if e := a.emit(c, map[string]any{"accounts": entries, "notice": "Login status does not imply usable credits."}, lines); e != 0 {
+	doc := map[string]any{"accounts": entries, "notice": "Login status does not imply usable credits.", "checked_at": sydneyRFC3339(snapshot.CheckedAt), "cached": cached, "cache_age_seconds": age, "cache_ttl_seconds": int64(ttl.Seconds())}
+	if e := a.emit(c, doc, lines); e != 0 {
 		return e
 	}
 	return code
@@ -219,6 +241,7 @@ func statusContract() map[string]any {
 		"health":        "ok|cooldown|out_of_credits|signed_out|unknown; ok needs a quota reading with room left",
 		"health_reason": "rate_limit|usage_limit|manual|out_of_credits|cooldown|null",
 		"health_until":  "RFC3339 Australia/Sydney|null",
-		"quota":         "read concurrently from the same read-only sources and caches as sb usage, only for signed-in accounts",
+		"quota":         "weekly_used_pct, weekly_resets_at, five_hour_used_pct, five_hour_resets_at, blocked_reason, remaining_pct, quota_checked_at, quota_age_seconds; null when unknown; read only for signed-in accounts",
+		"cache":         "checked_at, cached, cache_age_seconds, cache_ttl_seconds; status_cache_ttl default 2m (0s disables); --refresh probes live; cooldowns and health are always computed afresh",
 	}
 }

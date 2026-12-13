@@ -314,6 +314,27 @@ Launches without a terminal that hit a limit retry on the next account of the
 same family, unless you pinned one (`--account` or `sb codex work`). Interactive
 sessions are never restarted; the next launch skips the limited account.
 
+Results are cached for `status_cache_ttl` (default 2 minutes), so a repeat
+call returns immediately with `cached: true` and `cache_age_seconds`;
+`sb status --refresh` probes again. Each account also shows the quota left
+(`remaining_pct` and the window percentages and resets in JSON). Cooldowns are
+always read live.
+
+### Headless runs
+
+```sh
+sb headless codex --cwd ~/code/app --prompt-file task.md --yes
+sb headless claude personal --prompt-file - --model sonnet < task.md
+sb --dry-run --no-log headless grok --prompt-file task.md   # print, do not run
+```
+
+The same flags work for `claude`, `codex`, `agy` and `grok`; `sb` translates
+them into each CLI's own non-interactive options. `--yes` is what allows the
+tool to act without asking (it adds the permission or sandbox bypass flags), so
+use it only where that is acceptable. Without a profile the account is chosen
+and fails over within the family. `sb exec 'task'` remains the way to let `sb`
+choose the family too.
+
 ### Guardrails: `--stop-at`, `--tag`, `--watch`
 
 sb's own flags go **before** the tool name.

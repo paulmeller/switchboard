@@ -58,6 +58,9 @@ func TestReportJSONGolden(t *testing.T) {
 			}
 			for _, item := range doc["accounts"].([]any) {
 				row := item.(map[string]any)
+				if row["quota_checked_at"] != nil {
+					row["quota_checked_at"], row["quota_age_seconds"] = "<timestamp>", "<age>"
+				}
 				if _, ok := row["checked_at"]; ok {
 					row["checked_at"] = "<timestamp>"
 				}

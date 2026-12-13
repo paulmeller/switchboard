@@ -32,8 +32,9 @@ type handoffStep struct {
 
 // execWithHandoff runs a headless job and, while the running account hits a
 // limit, continues it on the next eligible one. The exit status is always the
-// last child's.
-func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, order []string, pick provider.Account) int {
+// last child's. h is nil for sb exec; for sb headless it supplies the prompt and
+// per-tool argv, and keeps the job within its family.
+func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, order []string, pick provider.Account, h *headlessJob) int {
 	// An interrupt or termination of sb ends the job; it must not start another.
 	parent := context.Background()
 	if a.acpContext != nil {
@@ -46,13 +47,24 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 	}
 	defer stop()
 
-	job, prompt, max := pick.Tool, c.Run.Task, conf.Handoff.MaxHandoffs
+	task := c.Run.Task
+	if h != nil {
+		task = h.options.Prompt
+	}
+	job, prompt, max := pick.Tool, task, conf.Handoff.MaxHandoffs
 	tried := map[string]bool{}
 	codexLimited := false
 	app := *a
+	if h != nil {
+		app.childDir = h.options.CWD
+	}
 	for n := 0; ; n++ {
 		tried[pick.ID()] = true
-		run, err := app.launchAndLog(c, conf, d, conf.Registry.Spec(pick), provider.HeadlessArgs(pick, prompt), true)
+		args := provider.HeadlessArgs(pick, prompt)
+		if h != nil {
+			args, app.In = h.command(pick.Tool, prompt)
+		}
+		run, err := app.launchAndLog(c, conf, d, conf.Registry.Spec(pick), args, true)
 		if err != nil {
 			return a.fail(launchCode(err), err.Error())
 		}
@@ -85,7 +97,14 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		}
 		codexLimited = codexLimited || pick.Tool == "codex"
 		codex := !codexLimited || conf.Handoff.CodexAccountHop
-		next, held, err := a.nextAccount(ctx, c, conf, handoff.Families(order, pick.Tool, job, conf.AllowMeteredFallback, codex), tried)
+		families := handoff.Families(order, pick.Tool, job, conf.AllowMeteredFallback, codex)
+		if h != nil {
+			families = nil
+			if codex || job != "codex" {
+				families = []string{job}
+			}
+		}
+		next, held, err := a.nextAccount(ctx, c, conf, families, tried)
 		if ctx.Err() != nil {
 			return run.code
 		}
@@ -111,13 +130,14 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			reset = sydneyClock(run.limit.reset, time.Now())
 			detail += ", resets " + reset
 		}
-		if len(run.stdout) == 0 {
-			prompt = c.Run.Task
+		// A headless run that printed only its limit did no work to hand over.
+		if len(run.stdout) == 0 || (h != nil && onlyLimitText(pick.Tool, run.stdout)) {
+			prompt = task
 		} else {
 			prompt = handoff.Briefing{
-				Task: c.Run.Task, Previous: pick.ID(), Kind: run.limit.kind, Reset: reset,
+				Task: task, Previous: pick.ID(), Kind: run.limit.kind, Reset: reset,
 				Number: n + 1, Max: max,
-				Git: handoff.ReadGitDir(ctx, a.Env, a.acpDir), Output: run.stdout,
+				Git: handoff.ReadGitDir(ctx, a.Env, app.gitDir()), Output: run.stdout,
 			}.Text(conf.Handoff.BriefingMaxBytes)
 		}
 		if ctx.Err() != nil {
@@ -127,11 +147,18 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		if a.report != nil {
 			a.report.Handoffs = append(a.report.Handoffs, handoffStep{From: pick.ID(), To: next.ID(), Kind: run.limit.kind})
 		}
-		d = decision.Decision{Record: decision.Record{Family: next.Tool, Account: next.ID()}, Source: "rules", Reason: why}
+		d = decision.Decision{Record: decision.Record{Family: next.Tool, Account: next.ID()}, ExplicitFamily: h != nil, Source: "rules", Reason: why}
 		pick = next
 		// The first run may have consumed part of stdin; later ones get none.
 		app.In = nil
 	}
+}
+
+func (a *App) gitDir() string {
+	if a.childDir != "" {
+		return a.childDir
+	}
+	return a.acpDir
 }
 
 // nextAccount applies routing's own eligibility and ranking to each family in

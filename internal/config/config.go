@@ -129,6 +129,7 @@ type Config struct {
 	HarvestWindowHours    float64             `toml:"harvest_window_hours"`
 	UsageCacheTTL         string              `toml:"usage_cache_ttl"`
 	ClaudeUsageCacheTTL   string              `toml:"claude_usage_cache_ttl"`
+	StatusCacheTTL        string              `toml:"status_cache_ttl"`
 	Classifier            Classifier          `toml:"classifier"`
 	Default               string              `toml:"default"`
 	Confidence            float64             `toml:"confidence"`
@@ -308,7 +309,7 @@ func (c Config) ParseAccount(s string) (provider.Account, error) {
 }
 
 func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config, error) {
-	c := Config{Handoff: Handoff{Enabled: true, MaxHandoffs: 2, CodexAccountHop: true, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h", OutOfCredits: "6h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", AccountFloor: 0.5, DifficultyFloor: 0.5}
+	c := Config{Handoff: Handoff{Enabled: true, MaxHandoffs: 2, CodexAccountHop: true, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h", OutOfCredits: "6h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", StatusCacheTTL: "2m", AccountFloor: 0.5, DifficultyFloor: 0.5}
 	b, e := os.ReadFile(path)
 	if e == nil {
 		if toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c) != nil {
@@ -417,6 +418,9 @@ func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config
 	}
 	if ttl, err := time.ParseDuration(c.ClaudeUsageCacheTTL); err != nil || ttl < 0 {
 		return c, errors.New("invalid claude_usage_cache_ttl")
+	}
+	if ttl, err := time.ParseDuration(c.StatusCacheTTL); err != nil || ttl < 0 {
+		return c, errors.New("invalid status_cache_ttl")
 	}
 	defaults := DefaultCriteria()
 	var fields struct {

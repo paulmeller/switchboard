@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"io"
 	"os"
 	"os/signal"
@@ -44,6 +45,11 @@ func (t *tee) Write(p []byte) (int, error) {
 // pipes, so use it only when no terminal UI is involved. Streams that share a
 // destination (2>&1) share one pipe, keeping their order, and fill outTail.
 func RunTee(in io.Reader, out, errOut io.Writer, outTail, errTail *Tail) Runner {
+	return RunTeeIn("", in, out, errOut, outTail, errTail)
+}
+
+// RunTeeIn is RunTee with the child's working directory ("" means sb's own).
+func RunTeeIn(dir string, in io.Reader, out, errOut io.Writer, outTail, errTail *Tail) Runner {
 	return func(path string, args, env []string) (int, error) {
 		// A closed downstream pipe must reach the child as it would without
 		// sb in between, not kill sb on fd 1 or 2.
@@ -55,7 +61,7 @@ func RunTee(in io.Reader, out, errOut io.Writer, outTail, errTail *Tail) Runner 
 		if sameStream(out, errOut) {
 			stderr = stdout
 		}
-		return RunWithIO(in, stdout, stderr)(path, args, env)
+		return RunWithContext(context.Background(), dir, in, stdout, stderr)(path, args, env)
 	}
 }
 

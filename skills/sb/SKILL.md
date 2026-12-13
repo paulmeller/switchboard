@@ -12,6 +12,11 @@ sb exec 'implement the parser'
 sb --dry-run --no-log exec 'implement the parser'
 # Pin a headless routed run to one account.
 sb --account claude/personal exec 'implement the parser'
+# Unattended run of one family with the same flags for every tool. --yes lets
+# the tool act without asking; omit it unless that is intended.
+sb headless codex --cwd /path/to/repo --prompt-file task.md --yes
+# Preview the translated command; nothing runs.
+sb --dry-run --no-log headless claude --prompt-file task.md
 # Preview a family command's profile pin (sb flags go before the family name).
 sb --dry-run --no-log claude personal
 # Launch the claude CLI on a pinned profile, passing it the args after `--`.
@@ -54,13 +59,15 @@ Pinning:
 `sb status` and `sb usage` default to human tables. Never parse their aligned
 spacing or wording: agents and scripts must use `--json` (stable fields) or
 `--plain` (stable tab-separated rows). Status table columns are Tool, Account,
-Health, Login, Cooldown, Domain and Note. Login status does not imply usable credits.
+Health, Left, Login, Cooldown, Age, Domain and Note. Login status does not imply usable credits.
 Plain status rows contain tool, profile, login, diagnostic, cooldown and
-`domain=<domain>` (or `domain=null`), then `health=<value>`. Health is `ok`,
-`cooldown`, `out_of_credits`, `signed_out` or `unknown`; only `ok` means a
-quota reading showed room. JSON `accounts[]` includes `health`,
-`health_reason`, `health_until`, `login_ok`,
-`error`, `cooldown_until`, `cooldown_kind`, `cooldown_source`, and `cooldown_set_by`.
+`domain=<domain>` (or `domain=null`), then `health=<value>`, `left=<pct|null>`
+and `cache_age=<n>s`. Status is cached for `status_cache_ttl` (2m); use `sb
+status --refresh --json` for a live probe. Health is `ok`, `cooldown`,
+`out_of_credits`, `signed_out` or `unknown`; only `ok` means a quota reading
+showed room. JSON `accounts[]` includes `health`, `health_reason`,
+`health_until`, `login_ok`, `error`, `cooldown_until`, `cooldown_kind`,
+`cooldown_source`, and `cooldown_set_by`.
 
 Usage table columns are Tool, Account, Used this week, Used 5h, Status, Last read,
 Burn/h, Stop at, Domain and Note. Percentages are used; unknown values show `-`. A stale last-good
