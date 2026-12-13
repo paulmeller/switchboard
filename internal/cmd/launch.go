@@ -160,7 +160,7 @@ func (a *App) selectFamily(c CLI, conf config.Config, family, pin string) (provi
 	if !pick.Valid() {
 		return none, "", 3, errors.New("no eligible signed-in account; check sb status and local cooldowns" + stopAtNote(conf, candidates, []string{family}) + codexNote(conf, statuses, s, now))
 	}
-	a.reportStopAt(conf, candidates, pick)
+	a.reportStopAt(conf, candidates, []string{family}, pick)
 	return pick, reason, 0, nil
 }
 

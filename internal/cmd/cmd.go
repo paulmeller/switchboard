@@ -559,7 +559,7 @@ parsedVersion:
 		if !pick.Valid() {
 			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+stopAtNote(conf, candidates, familyOrder)+codexNote(conf, statuses, s, now))
 		}
-		a.reportStopAt(conf, candidates, pick)
+		a.reportStopAt(conf, candidates, familyOrder, pick)
 		if source == "jev" && pick.Tool != raw.Family {
 			source = "rules"
 			why = "rules: fallback from " + raw.Family + " (no eligible capacity)"

@@ -236,7 +236,7 @@ func TestHeadlessDryRunJSON(t *testing.T) {
 
 func TestHeadlessFailover(t *testing.T) {
 	limit := "FAKE_LIMIT=ERROR: Your workspace is out of credits. Add credits to continue."
-	r, work, prompt := headlessRig(t, "", limit)
+	r, work, prompt := headlessRig(t, hopOn, limit)
 	if r.run("headless", "codex", "--cwd", work, "--prompt-file", prompt) != 0 {
 		t.Fatal(r.diag.String())
 	}
@@ -249,9 +249,9 @@ func TestHeadlessFailover(t *testing.T) {
 		args   []string
 		says   string
 	}{
-		"profile pin": {"", []string{"headless", "codex", "work"}, "pinned runs"},
-		"account pin": {"", []string{"--account", "codex/work", "headless", "codex"}, "pinned runs"},
-		"hop off":     {"[handoff]\ncodex_account_hop = false", []string{"headless", "codex"}, "codex_account_hop is off"},
+		"profile pin": {hopOn, []string{"headless", "codex", "work"}, "pinned runs"},
+		"account pin": {hopOn, []string{"--account", "codex/work", "headless", "codex"}, "pinned runs"},
+		"hop default": {"", []string{"headless", "codex"}, "codex_account_hop is off"},
 	} {
 		r, work, prompt := headlessRig(t, tc.config, limit)
 		if r.run(append(tc.args, "--cwd", work, "--prompt-file", prompt)...) != 1 || !strings.Contains(r.diag.String(), tc.says) {

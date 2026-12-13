@@ -32,8 +32,9 @@ type health struct {
 }
 
 // accountHealth combines login, the local cooldown and the latest quota reading.
-// row is nil when no reading exists.
-func accountHealth(st statusRow, row *usage.Row, now time.Time) health {
+// row is nil when no reading exists. exhausted is usage_exhausted_pct, so health
+// is never "ok" for an account that selection would skip.
+func accountHealth(st statusRow, row *usage.Row, exhausted float64, now time.Time) health {
 	named := func(v, reason string, until *string) health {
 		return health{Health: v, Reason: &reason, Until: until}
 	}
@@ -53,7 +54,7 @@ func accountHealth(st statusRow, row *usage.Row, now time.Time) health {
 	if row == nil || (row.WeeklyUsedPct == nil && row.FiveHourUsedPct == nil && row.BlockedReason == nil) {
 		return health{Health: healthUnknown}
 	}
-	reset, full := blockingReset(*row, 100, now)
+	reset, full := blockingReset(*row, exhausted, now)
 	if !full {
 		if st.LoginOK == nil {
 			return health{Health: healthUnknown}
@@ -150,7 +151,7 @@ type statusEntry struct {
 }
 
 // statusEntries adds the live cooldowns and derived fields to a snapshot.
-func (a *App) statusEntries(snapshot statusSnapshot, now time.Time) []statusEntry {
+func (a *App) statusEntries(snapshot statusSnapshot, exhausted float64, now time.Time) []statusEntry {
 	statuses := []provider.Status{}
 	for _, p := range snapshot.Accounts {
 		account, _ := provider.ParseID(p.Account)
@@ -162,7 +163,7 @@ func (a *App) statusEntries(snapshot statusSnapshot, now time.Time) []statusEntr
 		q := snapshot.Accounts[i].Quota
 		entry := statusEntry{statusRow: st, statusQuota: q}
 		row := usage.Row{WeeklyUsedPct: q.Weekly, WeeklyResetsAt: q.WeeklyReset, FiveHourUsedPct: q.Five, FiveHourResetsAt: q.FiveReset, BlockedReason: q.Blocked}
-		entry.health = accountHealth(st, &row, now)
+		entry.health = accountHealth(st, &row, exhausted, now)
 		if used, known := bindingUsed(row); known {
 			left := math.Round((100-used)*100) / 100
 			entry.Remaining = &left
@@ -185,7 +186,7 @@ func (a *App) statusReport(c CLI) int {
 	}
 	snapshot, cached := a.statusSnapshot(context.Background(), c, conf, c.Status.Refresh)
 	now := time.Now()
-	entries := a.statusEntries(snapshot, now)
+	entries := a.statusEntries(snapshot, conf.UsageExhaustedPct, now)
 	age := int64(0)
 	if cached {
 		age = int64(now.Sub(snapshot.CheckedAt).Seconds())
@@ -238,7 +239,7 @@ func (a *App) statusReport(c CLI) int {
 
 func statusContract() map[string]any {
 	return map[string]any{
-		"health":        "ok|cooldown|out_of_credits|signed_out|unknown; ok needs a quota reading with room left",
+		"health":        "ok|cooldown|out_of_credits|signed_out|unknown; ok needs a quota reading below usage_exhausted_pct",
 		"health_reason": "rate_limit|usage_limit|manual|out_of_credits|cooldown|null",
 		"health_until":  "RFC3339 Australia/Sydney|null",
 		"quota":         "weekly_used_pct, weekly_resets_at, five_hour_used_pct, five_hour_resets_at, blocked_reason, remaining_pct, quota_checked_at, quota_age_seconds; null when unknown; read only for signed-in accounts",

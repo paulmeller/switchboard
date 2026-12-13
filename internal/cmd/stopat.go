@@ -89,7 +89,8 @@ func bindingUsed(row usage.Row) (float64, bool) {
 	return used, known
 }
 
-// overStopAt lists "account at N%" for candidates --stop-at excludes.
+// overStopAt lists "account at N%" for the candidates in families that
+// --stop-at excludes.
 func overStopAt(conf config.Config, candidates []picker.Candidate, families []string) []string {
 	out := []string{}
 	for _, v := range candidates {
@@ -117,12 +118,13 @@ func stopAtNote(conf config.Config, candidates []picker.Candidate, families []st
 	return fmt.Sprintf(" (--stop-at %g%%: %s)", *conf.StopAt, strings.Join(over, ", "))
 }
 
-// reportStopAt says what --stop-at skipped and whether the pick was unchecked.
-func (a *App) reportStopAt(conf config.Config, candidates []picker.Candidate, pick provider.Account) {
+// reportStopAt says what --stop-at skipped, in every family selection
+// considered, and whether the pick was unchecked.
+func (a *App) reportStopAt(conf config.Config, candidates []picker.Candidate, families []string, pick provider.Account) {
 	if conf.StopAt == nil {
 		return
 	}
-	for _, note := range overStopAt(conf, candidates, []string{pick.Tool}) {
+	for _, note := range overStopAt(conf, candidates, families) {
 		a.diagnostic(fmt.Sprintf("--stop-at %g%%: skipping %s", *conf.StopAt, note))
 	}
 	for _, v := range candidates {

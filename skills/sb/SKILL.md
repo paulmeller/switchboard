@@ -99,11 +99,10 @@ permissions.
 When a launched CLI hits a rate or usage limit, sb sets a cooldown and skips
 cooled accounts for automatic selection. An `sb exec` job can continue on the
 next account with a briefing (default `max_handoffs = 2`). If a headless launch fails on a limit before stdout, it retries the original prompt without a briefing; unpinned non-TTY family launches also retry. Each launch starts with `sb: using <tool>/<profile>` on stderr. With
-`[handoff] codex_account_hop = true` (default), another Codex account stands in
-for a limited one. With it false, while the first configured Codex account
-(primary, `codex/work` by default) is cooled or exhausted at
+`[handoff] codex_account_hop = false` (default), while the first configured
+Codex account (primary, `codex/work` by default) is cooled or exhausted at
 `usage_exhausted_pct` (default 95), no Codex account is automatically picked
-for new runs or handoffs. Pins are unaffected either way.
+for new runs or handoffs. Setting it to true allows that; pins are unaffected.
 
 Guardrails (sb flags go before a family name):
 

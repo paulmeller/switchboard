@@ -37,7 +37,9 @@ func TestStopAt(t *testing.T) {
 		{"skips to next", levels{"codex/work": 90, "codex/personal": 10}, []string{"--stop-at", "80", "--dry-run", "codex"}, 0, "codex/personal", "sb: --stop-at 80%: skipping codex/work at 90%"},
 		{"percent sign, at threshold", levels{"codex/work": 80, "codex/personal": 10}, []string{"--stop-at=80%", "--dry-run", "codex"}, 0, "codex/personal", "skipping codex/work"},
 		{"none left", levels{"codex/work": 90, "codex/personal": 85}, []string{"--stop-at", "80", "--dry-run", "codex"}, 3, "", "(--stop-at 80%: codex/work at 90%, codex/personal at 85%)"},
-		{"raises the default cap", levels{"codex/work": 96}, []string{"--stop-at", "99", "--dry-run", "codex"}, 0, "codex/work", ""},
+		{"raises the default cap", levels{"codex/work": 96}, []string{"--stop-at", "97", "--dry-run", "codex"}, 0, "codex/work", ""},
+		{"percent form raises the cap", levels{"codex/work": 96}, []string{"--stop-at", "97%", "--dry-run", "codex"}, 0, "codex/work", ""},
+		{"default cap", levels{"codex/work": 96, "codex/personal": 96}, []string{"--dry-run", "codex"}, 3, "", "no eligible"},
 		{"unknown proceeds with warning", levels{}, []string{"--stop-at", "80", "--dry-run", "codex"}, 0, "codex/work", "usage for codex/work is unknown; proceeding"},
 		{"pinned over", levels{"codex/work": 90}, []string{"--stop-at", "80", "--dry-run", "codex", "work"}, 3, "", "pinned account codex/work is at 90%"},
 		{"pinned under", levels{"codex/work": 50}, []string{"--stop-at", "80", "--dry-run", "codex", "work"}, 0, "codex/work", ""},
@@ -46,7 +48,7 @@ func TestStopAt(t *testing.T) {
 		{"routed pin", levels{"codex/work": 90}, []string{"--account", "codex/work", "--stop-at", "80", "--dry-run", "fix bug"}, 3, "", "is at 90%"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newLimitRig(t, "", "CLAUDE_OAUTH_TOKEN_2=fixture")
+			r := newLimitRig(t, hopOn, "CLAUDE_OAUTH_TOKEN_2=fixture")
 			r.app.UsageSource = tc.usage
 			if code := r.run(tc.args...); code != tc.code {
 				t.Fatalf("exit %d: %s", code, r.diag.String())
@@ -63,10 +65,83 @@ func TestStopAt(t *testing.T) {
 
 // A failover target must be under the threshold too.
 func TestStopAtAppliesToFailover(t *testing.T) {
-	r := newLimitRig(t, "", "FAKE_EXIT=1", "FAKE_STDERR=ERROR: Your workspace is out of credits. Add credits to continue.")
+	r := newLimitRig(t, hopOn, "FAKE_EXIT=1", "FAKE_STDERR=ERROR: Your workspace is out of credits. Add credits to continue.")
 	r.app.UsageSource = levels{"codex/work": 10, "codex/personal": 90}
 	if r.run("--stop-at", "80", "codex", "--", "exec", "p") != 1 || !strings.Contains(r.diag.String(), "no eligible codex account to fail over to") {
 		t.Fatal(r.diag.String())
+	}
+}
+
+// The retry after a limit uses the same cap as the first pick, so --stop-at
+// can both exclude a sibling and admit one above usage_exhausted_pct.
+func TestStopAtRetryUsesCap(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		sibling float64
+		flags   []string
+		code    int
+		runs    string
+	}{
+		{"raised cap admits sibling", 96, []string{"--stop-at", "97"}, 0, "codex/work codex/personal"},
+		{"default cap skips sibling", 96, nil, 1, "codex/work"},
+		{"lower cap skips sibling", 90, []string{"--stop-at", "80"}, 1, "codex/work"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newHandoffRig(t, hopOn, "codex/work")
+			r.app.UsageSource = levels{"codex/work": 10, "codex/personal": tc.sibling}
+			r.exec(tc.code, tc.runs, append(tc.flags, "codex", "--", "exec", "p")...)
+			if tc.code != 0 {
+				r.says("no eligible codex account to fail over to")
+			}
+		})
+	}
+}
+
+// soon gives work and personal resets near enough that ranking takes them
+// first, in that order, ahead of accounts with more headroom.
+type soon struct{ levels }
+
+func (s soon) Read(ctx context.Context, tool, profile string) (usage.Data, error) {
+	d, err := s.levels.Read(ctx, tool, profile)
+	if in, ok := map[string]time.Duration{"codex/work": time.Hour, "codex/personal": 2 * time.Hour}[tool+"/"+profile]; ok {
+		reset := time.Now().Add(in).Format(time.RFC3339)
+		d.WeeklyReset = &reset
+	}
+	return d, err
+}
+
+func TestStopAtRetrySkipsToEligible(t *testing.T) {
+	config := hopOn
+	for _, profile := range []string{"work", "personal", "third"} {
+		config += "[[tool_accounts]]\nid = 'codex/" + profile + "'\nlabel = '" + profile + "'\n"
+	}
+	for _, tc := range []struct {
+		flags []string
+		runs  string
+	}{
+		{nil, "codex/work codex/personal"},
+		{[]string{"--stop-at", "80"}, "codex/work codex/third"},
+	} {
+		t.Run(tc.runs, func(t *testing.T) {
+			r := newHandoffRig(t, config, "codex/work")
+			// work is first; the retry takes personal unless --stop-at excludes it.
+			r.app.UsageSource = soon{levels{"codex/work": 10, "codex/personal": 85, "codex/third": 50}}
+			r.exec(0, tc.runs, append(tc.flags, "codex", "--", "exec", "p")...)
+		})
+	}
+}
+
+// A routed run also reports accounts skipped outside the chosen family.
+func TestStopAtReportsOtherFamilies(t *testing.T) {
+	r := newLimitRig(t, hopOn, "CLAUDE_OAUTH_TOKEN_2=fixture")
+	r.app.UsageSource = levels{"codex/work": 90, "codex/personal": 85, "claude/work": 5}
+	if r.run("--stop-at", "80", "--dry-run", "run", "fix bug") != 0 || !strings.HasPrefix(r.out.String(), "claude/work") {
+		t.Fatal(r.out.String(), r.diag.String())
+	}
+	for _, want := range []string{"skipping codex/work at 90%", "skipping codex/personal at 85%"} {
+		if !strings.Contains(r.diag.String(), want) {
+			t.Error("missing", want, r.diag.String())
+		}
 	}
 }
 
