@@ -93,7 +93,7 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		if !pick.Valid() {
 			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+stopAtNote(conf, candidates, []string{family})+codexNote(conf, statuses, s, now))
 		}
-		a.reportStopAt(conf, candidates, pick)
+		a.reportStopAt(conf, candidates, []string{family}, pick)
 	}
 	d := decision.Decision{Record: decision.Record{Family: family, Account: pick.ID()}, ExplicitFamily: true, Source: "rules", Reason: reason}
 	if pin != "" {
