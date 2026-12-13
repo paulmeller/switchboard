@@ -11,13 +11,18 @@ import (
 	"switchboard/internal/usage"
 )
 
-// By default every family, Codex included, fails over within itself.
-func TestDefaultCodexFailover(t *testing.T) {
-	a, _ := routeApp(t, "", usage.Unsupported{}, "codex/work")
-	// An empty config: no [handoff] table at all.
-	a.Env = []string{writeConfig(t, ""), "SB_CLASSIFIER_PROVIDER=off"}
-	picks(t, a, "codex/personal", "fix bug")
-	picks(t, a, "codex/personal", "codex")
+// Codex account hopping is opt-in; other families always fail over within
+// themselves.
+func TestCodexHopIsOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		config, codex string
+	}{{"", ""}, {hopOn, "codex/personal"}} {
+		a, _ := routeApp(t, "", usage.Unsupported{}, "codex/work", "claude/work")
+		// An empty config has no [handoff] table at all.
+		a.Env = []string{writeConfig(t, tc.config), "SB_CLASSIFIER_PROVIDER=off", "CLAUDE_OAUTH_TOKEN_2=fixture"}
+		picks(t, a, tc.codex, "codex")
+		picks(t, a, "claude/personal", "claude")
+	}
 }
 
 func TestLimitFailoverAndPins(t *testing.T) {
@@ -160,6 +165,40 @@ func TestFamilyFailoverAfterStdoutLimit(t *testing.T) {
 		r := newLimitRig(t, "", "FAKE_STDOUT="+tc.stdout, "FAKE_EXIT=1", "CLAUDE_OAUTH_TOKEN_2=fixture")
 		if r.run("claude", "--", "-p", "x") != 1 || !strings.Contains(r.diag.String(), tc.says) {
 			t.Fatal(r.diag.String())
+		}
+	}
+}
+
+// Health follows usage_exhausted_pct, so an account that selection skips is
+// never reported as ok.
+func TestStatusHealthExhaustedThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		config string
+		used   float64
+		want   string
+	}{
+		{"", 94, "ok"},
+		{"", 95, "cooldown"},
+		{"", 96, "cooldown"},
+		{"", 99, "cooldown"},
+		{"usage_exhausted_pct = 97", 96, "ok"},
+		{"usage_exhausted_pct = 70", 70, "cooldown"},
+		{"usage_exhausted_pct = 100", 99, "ok"},
+	} {
+		for window, data := range map[string]usage.Data{
+			"weekly":    weekly(tc.used),
+			"five hour": {Source: "fake", ObservedAt: time.Now(), Five: &tc.used},
+		} {
+			r := newLimitRig(t, tc.config)
+			r.app.UsageSource = &toolUsage{rows: map[string]usage.Data{"codex/work": data}}
+			if r.run("--plain", "status") != 0 {
+				t.Fatal(r.diag.String())
+			}
+			for _, line := range strings.Split(r.out.String(), "\n") {
+				if strings.HasPrefix(line, "codex\twork\t") && !strings.HasSuffix(line, "health="+tc.want) {
+					t.Errorf("%q %s %.0f%%: %q want %s", tc.config, window, tc.used, line, tc.want)
+				}
+			}
 		}
 	}
 }

@@ -100,7 +100,7 @@ func TestDryCooldownAndFallback(t *testing.T) {
 	var out, diag bytes.Buffer
 	home := t.TempDir()
 	p := &fakeProbe{signed: true}
-	a := App{Out: &out, Err: &diag, Home: home, UsageSource: usage.Unsupported{}, Probe: p, Env: []string{writeConfig(t, hopOff)}}
+	a := App{Out: &out, Err: &diag, Home: home, UsageSource: usage.Unsupported{}, Probe: p}
 	if a.Run([]string{"--dry-run", "cooldown", "codex/work"}) != 0 {
 		t.Fatal("dry cooldown")
 	}

@@ -154,8 +154,8 @@ adds `health` (ok, cooldown, out_of_credits, signed_out, unknown),
 `health_reason` (rate_limit, usage_limit, manual, out_of_credits, cooldown or
 null) and `health_until` (RFC3339 Australia/Sydney or null). Order: signed out;
 an active local cooldown (out_of_credits when that is its kind); no quota
-reading (unknown); a source block or a 100% window (out_of_credits or cooldown,
-until the latest reset of a full window); otherwise ok. `ok` therefore means a
+reading (unknown); a source block or a window at or over `usage_exhausted_pct`
+(default 95; out_of_credits or cooldown, until the latest reset of such a window); otherwise ok. `ok` therefore means a
 reading showed room, never merely a login. Plain rows end `health=<value>`.
 
 Sources may report that an account cannot run although its windows have room.
@@ -183,7 +183,7 @@ defined above (recognized output, or a failed run with a fully used window) gets
 its automatic cooldown and the job continues on another account by launching that
 tool's headless argv with a briefing as the prompt. `[handoff]` TOML: `enabled`
 (default true), `max_handoffs` (>= 0, default 2, 0 disables), `codex_account_hop`
-(default true), `briefing_max_bytes` (1024..65536, default 8192); unknown keys
+(default false), `briefing_max_bytes` (1024..65536, default 8192); unknown keys
 and invalid values fail with exit 2.
 
 No handoff when: pinned by `--account`, SB_ACCOUNT or TOML pin (stderr says it is
@@ -195,7 +195,7 @@ Next account: first the failed account's family, then the other families in
 not-cooled accounts that this job has not used. Never into agy from another
 family. Grok only with allow_metered_fallback or when selected for the job.
 Shared quota pool rules are unchanged. After any Codex account in the job hits a
-limit and `codex_account_hop` is false, no other Codex account is used
+limit, no other Codex account is used unless `codex_account_hop`
 (https://github.com/openai/codex/issues/20884). The same setting applies the
 Codex primary rule (under Family and account selection) to handoff targets: a job
 with no Codex limit of its own does not hand off to any Codex account while the
@@ -232,7 +232,7 @@ first, remaining families Claude then Codex. Jev returns a family and account_fl
 is its probability floor; difficulty confidence never blocks a passing family.
 
 Codex primary (new runs and handoff targets): the first configured Codex account is the primary.
-When `[handoff] codex_account_hop` is false (default true;
+Unless `[handoff] codex_account_hop` is true (default false;
 https://github.com/openai/codex/issues/20884), automatic selection (task
 routing, classify, dry-run, exec, explicit `sb codex`, handoff targets) uses no
 Codex account while the primary is in cooldown or has a known window >=

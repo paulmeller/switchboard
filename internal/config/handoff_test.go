@@ -15,11 +15,11 @@ func TestHandoffConfig(t *testing.T) {
 		return Load(path, "", "")
 	}
 	c, err := load("")
-	if err != nil || c.Handoff != (Handoff{Enabled: true, MaxHandoffs: 2, CodexAccountHop: true, BriefingMaxBytes: 8192}) {
+	if err != nil || c.Handoff != (Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}) {
 		t.Fatal(c.Handoff, err)
 	}
-	c, err = load("[handoff]\nmax_handoffs = 0\ncodex_account_hop = false")
-	if err != nil || c.Handoff != (Handoff{Enabled: true, BriefingMaxBytes: 8192}) {
+	c, err = load("[handoff]\nmax_handoffs = 0\ncodex_account_hop = true")
+	if err != nil || c.Handoff != (Handoff{Enabled: true, CodexAccountHop: true, BriefingMaxBytes: 8192}) {
 		t.Fatal(c.Handoff, err)
 	}
 	for _, bad := range []string{
