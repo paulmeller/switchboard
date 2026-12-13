@@ -246,7 +246,7 @@ func TestExplicitFamilyEligibility(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			a := App{Home: home, Out: &out, Err: &diag, Probe: profileProbe{signed}, UsageSource: usage.Unsupported{}, Classifier: forbiddenClassifier{t}, Env: []string{writeConfig(t, hopOff)}}
+			a := App{Home: home, Out: &out, Err: &diag, Probe: profileProbe{signed}, UsageSource: usage.Unsupported{}, Classifier: forbiddenClassifier{t}}
 			if blocked == "unknown login" {
 				a.Probe = unknownProbe{}
 			}

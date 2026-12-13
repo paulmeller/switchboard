@@ -32,8 +32,9 @@ type health struct {
 }
 
 // accountHealth combines login, the local cooldown and the latest quota reading.
-// row is nil when no reading exists.
-func accountHealth(st statusRow, row *usage.Row, now time.Time) health {
+// row is nil when no reading exists. exhausted is usage_exhausted_pct, so health
+// is never "ok" for an account that selection would skip.
+func accountHealth(st statusRow, row *usage.Row, exhausted float64, now time.Time) health {
 	named := func(v, reason string, until *string) health {
 		return health{Health: v, Reason: &reason, Until: until}
 	}
@@ -53,7 +54,7 @@ func accountHealth(st statusRow, row *usage.Row, now time.Time) health {
 	if row == nil || (row.WeeklyUsedPct == nil && row.FiveHourUsedPct == nil && row.BlockedReason == nil) {
 		return health{Health: healthUnknown}
 	}
-	reset, full := blockingReset(*row, 100, now)
+	reset, full := blockingReset(*row, exhausted, now)
 	if !full {
 		if st.LoginOK == nil {
 			return health{Health: healthUnknown}
@@ -162,7 +163,7 @@ func (a *App) gatherStatus(ctx context.Context, c CLI, conf config.Config, now t
 				reading = &rows[i]
 			}
 		}
-		out = append(out, statusEntry{st, accountHealth(st, reading, now)})
+		out = append(out, statusEntry{st, accountHealth(st, reading, conf.UsageExhaustedPct, now)})
 	}
 	if !c.DryRun {
 		path := filepath.Join(filepath.Dir(state.Path(a.Home, a.value("XDG_STATE_HOME"))), "usage-last-good.json")
@@ -216,7 +217,7 @@ func (a *App) statusReport(c CLI) int {
 
 func statusContract() map[string]any {
 	return map[string]any{
-		"health":        "ok|cooldown|out_of_credits|signed_out|unknown; ok needs a quota reading with room left",
+		"health":        "ok|cooldown|out_of_credits|signed_out|unknown; ok needs a quota reading below usage_exhausted_pct",
 		"health_reason": "rate_limit|usage_limit|manual|out_of_credits|cooldown|null",
 		"health_until":  "RFC3339 Australia/Sydney|null",
 		"quota":         "read concurrently from the same read-only sources and caches as sb usage, only for signed-in accounts",
