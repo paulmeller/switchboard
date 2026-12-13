@@ -144,6 +144,9 @@ func (a *App) headless(c CLI, accountFlag bool) int {
 		return a.fail(code, err.Error())
 	}
 	logged = true
+	if err := checkGitDir(conf.Registry.Spec(pick), options); err != nil {
+		return a.fail(2, err.Error())
+	}
 	// The prompt is never logged: like other explicit launches the task is empty.
 	d := decision.Decision{Record: decision.Record{Family: family, Account: pick.ID()}, ExplicitFamily: true, Source: "rules", Reason: reason}
 	if pin != "" {
@@ -155,6 +158,37 @@ func (a *App) headless(c CLI, accountFlag bool) int {
 	}
 	a.diagnostic("using " + pick.ID())
 	return a.execWithHandoff(c, conf, d, []string{family}, pick, job)
+}
+
+// checkGitDir reports the run codex exec would refuse: outside a git repository
+// without a flag that skips its check.
+func checkGitDir(spec provider.Spec, o provider.HeadlessOptions) error {
+	if spec.Tool != "codex" || o.Yes || inGitRepo(o.CWD) {
+		return nil
+	}
+	for _, v := range spec.DefaultArgs {
+		if v == "--skip-git-repo-check" || v == "--dangerously-bypass-approvals-and-sandbox" || v == "--yolo" {
+			return nil
+		}
+	}
+	return errors.New("codex needs a git repository: --cwd is not inside one; pass --yes (adds --skip-git-repo-check and bypasses approvals and the sandbox) or run inside a git repository")
+}
+
+// inGitRepo looks for .git (a directory, or a worktree's file) in dir and above.
+func inGitRepo(dir string) bool {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
 
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
@@ -208,9 +242,9 @@ func headlessContract() map[string]any {
 		"usage":   "sb headless <claude|codex|agy|grok> [profile] --prompt-file FILE|- [--cwd DIR] [--yes] [--model M]",
 		"claude":  "claude -p [--dangerously-skip-permissions] [--model M], prompt on stdin",
 		"codex":   "codex exec --cd DIR [--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check] [-m M] -, prompt on stdin",
-		"agy":     "agy --disable-slash-commands [--dangerously-skip-permissions] [--model M] --print PROMPT",
+		"agy":     "agy --disable-slash-commands [--dangerously-skip-permissions | --mode plan] [--model M] --print PROMPT",
 		"grok":    "grok --cwd DIR [--always-approve] [-m M] --prompt-file FILE (or --single=PROMPT for stdin and handoffs)",
-		"yes":     "bracketed bypass flags are passed only with --yes",
+		"yes":     "bracketed bypass flags are passed only with --yes; without it agy gets --mode plan (denies writes and commands) and codex outside a git repository is exit 2",
 		"exit":    "the child's status; 2 invalid input or unsupported model; 3 no eligible account",
 		"dry_run": "{dry_run, tool, profile, reason, cwd, command, prompt_via: stdin|argument|prompt-file, prompt_file, approvals_bypassed}; the prompt text is never printed",
 	}

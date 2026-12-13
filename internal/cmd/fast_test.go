@@ -128,6 +128,10 @@ func TestStatusCacheExpiry(t *testing.T) {
 func headlessRig(t *testing.T, config string, env ...string) (*limitRig, string, string) {
 	t.Helper()
 	record, work := t.TempDir(), t.TempDir()
+	// codex without --yes only runs inside a git repository.
+	if err := os.Mkdir(filepath.Join(work, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	r := newLimitRig(t, config, append([]string{"FAKE_RECORD=" + record, "CLAUDE_OAUTH_TOKEN_2=fixture"}, env...)...)
 	script := `#!/bin/sh
 set -- "$@"; n=0; while [ -e "$FAKE_RECORD/$n" ]; do n=$((n+1)); done

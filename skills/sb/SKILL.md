@@ -13,8 +13,10 @@ sb --dry-run --no-log exec 'implement the parser'
 # Pin a headless routed run to one account.
 sb --account claude/personal exec 'implement the parser'
 # Unattended run of one family with the same flags for every tool. --yes adds
-# the bypass flags; omit it unless that is intended. Without it a tool may still
-# write files, and a refused action may exit 0.
+# the bypass flags; omit it unless that is intended. Without it agy runs with
+# --mode plan and codex needs a git repository (else exit 2). That is not a
+# guaranteed read-only mode (tool settings and default_args still apply), and a
+# refused action may exit 0.
 sb headless codex --cwd /path/to/repo --prompt-file task.md --yes
 # Preview the translated command; nothing runs.
 sb --dry-run --no-log headless claude --prompt-file task.md
