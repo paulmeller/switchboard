@@ -206,12 +206,17 @@ UTF-8 of at most 1 MiB.
 | --- | --- | --- |
 | claude | `claude -p [--dangerously-skip-permissions] [--model M]` | stdin |
 | codex | `codex exec --cd DIR [--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check] [-m M] -` | stdin |
-| agy | `agy --disable-slash-commands [--dangerously-skip-permissions] [--model M] --print PROMPT` | argument, at most 100 KiB |
+| agy | `agy --disable-slash-commands [--dangerously-skip-permissions \| --mode plan] [--model M] --print PROMPT` | argument, at most 100 KiB |
 | grok | `grok --cwd DIR [--always-approve] [-m M] --prompt-file FILE` | file (`--single=PROMPT` for stdin and handoffs) |
 
-Bracketed bypass flags are passed only with `--yes`; without it each tool keeps
-its own approval policy and settings. That is not a read-only mode: a tool may
-still write (agy does in print mode), and a refused action may exit 0.
+Bracketed bypass flags are passed only with `--yes`. Without it agy gets
+`--mode plan` instead (print mode otherwise writes without asking; plan mode
+denies writes and commands, `--sandbox` does not), replacing any `--mode` in
+`default_args`, and the other tools keep their own approval policy and
+settings. That is not a guaranteed read-only mode: settings and `default_args`
+may still allow writes, and a refused action may exit 0. Codex without `--yes`
+in a directory with no `.git` in it or above it is exit 2 before launch (and in
+`--dry-run`), unless `default_args` skips codex's check.
 The child also runs in DIR. Account `default_args` come first. Selection, pins
 (`[profile]` or `--account`), failover within the family, `--stop-at`, `--tag`,
 model validation, decision log (with no task text) and exit codes match the

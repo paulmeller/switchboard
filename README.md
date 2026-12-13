@@ -334,14 +334,22 @@ The same flags work for `claude`, `codex`, `agy` and `grok`; `sb` translates
 them into each CLI's own non-interactive options. `--yes` adds the tool's
 permission or sandbox bypass flags, so use it only where that is acceptable.
 
-Without `--yes`, `sb` adds no bypass flag, but each tool still applies its own
-defaults and settings, so this is **not a read-only mode**. In a smoke test
-asking each tool to write a file in an empty repository (agy 1.5.30, codex-cli
-0.163.0, Claude Code 2.1.346): Claude and Codex did not write it, Grok reported
-that it needed approval, and Antigravity wrote it anyway. All four exited `0`,
-so the exit status does not show that an action was refused. Codex without
-`--yes` also refuses to run outside a trusted directory such as a git
-repository.
+Without `--yes`, `sb` adds no bypass flag, and it runs Antigravity with
+`--mode plan`, because agy's print mode otherwise writes files without asking.
+Claude, Codex and Grok still apply their own defaults and settings, so this is
+**not a guaranteed read-only mode**: your tool settings and an account's
+`default_args` still apply and can allow writes. In a smoke test asking each
+tool to write a file in an empty repository (codex-cli 0.163.0, Claude Code
+2.1.346): Claude and Codex did not write it and Grok reported that it needed
+approval. With agy 1.5.30, `--mode plan` denied file writes, edits and shell
+commands, while `--sandbox` did not; agy warns that `--mode plan` has no effect
+while slash command expansion is disabled, but the denials still happened. A
+refused action may exit `0`, so the exit status does not show it.
+
+Codex refuses to run outside a git repository unless it is told to skip that
+check, so `sb headless codex` without `--yes` exits `2` there and says so. Pass
+`--yes` (which adds `--skip-git-repo-check` along with the bypass flag) or run
+inside a repository.
 
 Without a profile the account is chosen
 and fails over within the family (between Codex accounts only with
