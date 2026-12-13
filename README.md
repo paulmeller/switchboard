@@ -316,6 +316,38 @@ same family, unless you pinned one (`--account` or `sb codex work`); Codex accou
 stand in for each other only with `codex_account_hop = true`. Interactive
 sessions are never restarted; the next launch skips the limited account.
 
+Results are cached for `status_cache_ttl` (default 2 minutes), so a repeat
+call returns immediately with `cached: true` and `cache_age_seconds`;
+`sb status --refresh` probes again. Each account also shows the quota left
+(`remaining_pct` and the window percentages and resets in JSON). Cooldowns are
+always read live.
+
+### Headless runs
+
+```sh
+sb headless codex --cwd ~/code/app --prompt-file task.md --yes
+sb headless claude personal --prompt-file - --model sonnet < task.md
+sb --dry-run --no-log headless grok --prompt-file task.md   # print, do not run
+```
+
+The same flags work for `claude`, `codex`, `agy` and `grok`; `sb` translates
+them into each CLI's own non-interactive options. `--yes` adds the tool's
+permission or sandbox bypass flags, so use it only where that is acceptable.
+
+Without `--yes`, `sb` adds no bypass flag, but each tool still applies its own
+defaults and settings, so this is **not a read-only mode**. In a smoke test
+asking each tool to write a file in an empty repository (agy 1.5.30, codex-cli
+0.163.0, Claude Code 2.1.346): Claude and Codex did not write it, Grok reported
+that it needed approval, and Antigravity wrote it anyway. All four exited `0`,
+so the exit status does not show that an action was refused. Codex without
+`--yes` also refuses to run outside a trusted directory such as a git
+repository.
+
+Without a profile the account is chosen
+and fails over within the family (between Codex accounts only with
+`codex_account_hop = true`). `sb exec 'task'` remains the way to let `sb`
+choose the family too.
+
 ### Guardrails: `--stop-at`, `--tag`, `--watch`
 
 sb's own flags go **before** the tool name.

@@ -1,6 +1,6 @@
-claude	work	signed-in	-	cooldown until Thu 1 Jan 11:00 AEDT	domain=null	health=cooldown
-claude	personal	signed-in	-	-	domain=null	health=unknown
-codex	work	signed-in	-	-	domain=null	health=unknown
-codex	personal	signed-in	-	-	domain=null	health=ok
-agy	personal	signed-in	-	-	domain=null	health=unknown
-grok	cli	signed-in	-	-	domain=null	health=unknown
+claude	work	signed-in	-	cooldown until Thu 1 Jan 11:00 AEDT	domain=null	health=cooldown	left=4%	cache_age=0s
+claude	personal	signed-in	-	-	domain=null	health=unknown	left=null	cache_age=0s
+codex	work	signed-in	-	-	domain=null	health=unknown	left=null	cache_age=0s
+codex	personal	signed-in	-	-	domain=null	health=ok	left=89.44%	cache_age=0s
+agy	personal	signed-in	-	-	domain=null	health=unknown	left=null	cache_age=0s
+grok	cli	signed-in	-	-	domain=null	health=unknown	left=null	cache_age=0s

@@ -132,6 +132,8 @@ func requestedModel(tool string, args []string) string {
 			return ""
 		}
 		switch {
+		case tool == "agy" && name == "--print": // the next argument is the prompt
+			next()
 		case name == "--model" || (name == "-m" && tool != "claude" && tool != "agy"):
 			model = next()
 		case tool == "codex" && (name == "-c" || name == "--config"):

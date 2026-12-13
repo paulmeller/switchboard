@@ -33,27 +33,29 @@ type Launch struct {
 	Args []string `arg:"" optional:"" sep:"none" help:"Optional configured profile (e.g. work, personal, or custom), then tool arguments (use --)."`
 }
 type CLI struct {
-	ClassifierProvider string   `help:"Classifier: typesafe, ai-gateway or off." env:"SB_CLASSIFIER_PROVIDER"`
-	ClassifierBaseURL  string   `help:"Classifier TypeSafe-compatible base URL." env:"SB_CLASSIFIER_BASE_URL"`
-	ClassifierModel    string   `help:"Classifier model." env:"SB_CLASSIFIER_MODEL"`
-	JSON               bool     `help:"Emit one JSON document."`
-	Plain              bool     `help:"Stable tab-separated output."`
-	NoInput            bool     `help:"Never prompt (sb never prompts)."`
-	DryRun             bool     `help:"Select without launch, homes or state writes; may append decision log."`
-	NoLog              bool     `help:"Disable decision logging for this invocation."`
-	Version            bool     `help:"Print version."`
-	Config             string   `help:"Config TOML path." env:"SB_CONFIG"`
-	Account            string   `help:"Hard pin tool/profile; for feedback, correct the account." env:"SB_ACCOUNT"`
-	StopAt             string   `name:"stop-at" help:"Launches: skip accounts whose binding quota is at or above this percent (97 or 97%); exit 3 if none is left."`
-	Tag                string   `help:"Launches: record this run's account, times and usage change under a tag (sb usage --by-tag)."`
-	NoModelCheck       bool     `help:"Launches: pass --model through without checking it against the account's model list."`
-	Claude             Launch   `cmd:"" passthrough:"" help:"Balance Claude accounts and exec; optional profile pin."`
-	Codex              Launch   `cmd:"" passthrough:"" help:"Balance Codex accounts and exec; optional profile pin."`
-	Agy                Launch   `cmd:"" passthrough:"" help:"Balance configured Antigravity accounts and exec; optional profile pin."`
-	Grok               Launch   `cmd:"" passthrough:"" help:"Balance configured Grok accounts and exec; optional profile pin."`
-	Status             struct{} `cmd:"" help:"Check launch account login states, not credits."`
-	Doctor             struct{} `cmd:"" help:"Check local prerequisites without changing them."`
-	Usage              struct {
+	ClassifierProvider string `help:"Classifier: typesafe, ai-gateway or off." env:"SB_CLASSIFIER_PROVIDER"`
+	ClassifierBaseURL  string `help:"Classifier TypeSafe-compatible base URL." env:"SB_CLASSIFIER_BASE_URL"`
+	ClassifierModel    string `help:"Classifier model." env:"SB_CLASSIFIER_MODEL"`
+	JSON               bool   `help:"Emit one JSON document."`
+	Plain              bool   `help:"Stable tab-separated output."`
+	NoInput            bool   `help:"Never prompt (sb never prompts)."`
+	DryRun             bool   `help:"Select without launch, homes or state writes; may append decision log."`
+	NoLog              bool   `help:"Disable decision logging for this invocation."`
+	Version            bool   `help:"Print version."`
+	Config             string `help:"Config TOML path." env:"SB_CONFIG"`
+	Account            string `help:"Hard pin tool/profile; for feedback, correct the account." env:"SB_ACCOUNT"`
+	StopAt             string `name:"stop-at" help:"Launches: skip accounts whose binding quota is at or above this percent (97 or 97%); exit 3 if none is left."`
+	Tag                string `help:"Launches: record this run's account, times and usage change under a tag (sb usage --by-tag)."`
+	NoModelCheck       bool   `help:"Launches: pass --model through without checking it against the account's model list."`
+	Claude             Launch `cmd:"" passthrough:"" help:"Balance Claude accounts and exec; optional profile pin."`
+	Codex              Launch `cmd:"" passthrough:"" help:"Balance Codex accounts and exec; optional profile pin."`
+	Agy                Launch `cmd:"" passthrough:"" help:"Balance configured Antigravity accounts and exec; optional profile pin."`
+	Grok               Launch `cmd:"" passthrough:"" help:"Balance configured Grok accounts and exec; optional profile pin."`
+	Status             struct {
+		Refresh bool `help:"Probe logins and read quota live instead of using the cached report."`
+	} `cmd:"" help:"Show each account's health, remaining quota and login, cached for status_cache_ttl."`
+	Doctor struct{} `cmd:"" help:"Check local prerequisites without changing them."`
+	Usage  struct {
 		ByTag    bool          `help:"Report recorded --tag runs instead of live usage (local state only)."`
 		Watch    bool          `help:"Repeat the report until interrupted."`
 		Interval time.Duration `help:"Time between --watch reports (at least 1s)." default:"1m"`
@@ -89,6 +91,7 @@ type CLI struct {
 	Exec struct {
 		Task string `arg:"" help:"Task prompt to run non-interactively on the selected CLI."`
 	} `cmd:"" help:"Route a task and run the selected CLI in headless/print mode; on a limit hit, hand off to the next account ([handoff])."`
+	Headless HeadlessCmd `cmd:"" help:"Run a prompt file unattended on claude, codex, agy or grok with one set of flags; --dry-run prints the translated command."`
 	Cooldown struct {
 		Account  string        `arg:"" help:"tool/profile"`
 		Duration time.Duration `help:"Local cooldown duration after a 429." default:"1h"`
@@ -121,6 +124,8 @@ type App struct {
 	acpContext context.Context
 	acpDir     string
 	acpFail    *string
+	// childDir is a headless run's working directory.
+	childDir string
 }
 
 func Main(args []string) int {
@@ -155,7 +160,7 @@ func (a *App) fail(code int, msg string) int {
 }
 
 func normalize(args []string) []string {
-	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
+	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true, "headless": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" || v == "--stop-at" || v == "--tag" {
@@ -273,7 +278,7 @@ parsedVersion:
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
 			"burn": "binding-window percentage points per hour over the current cycle, with at least five minutes of samples in the last hour; stop is null if after reset", "entry_keys": map[string]string{"burn_pct_per_hour": "number|null", "burn_window": "weekly|five_hour|null", "reaches_stop_at": "RFC3339 Australia/Sydney|null", "tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "blocked_reason": "out_of_credits|usage_limit|rate_limit|null; the source's own account state", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok agent stdio x.ai/billing (cached claude_usage_cache_ttl); unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
-		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "guardrails_contract": guardrailsContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
+		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "guardrails_contract": guardrailsContract(), "headless_contract": headlessContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "acp" {
 		if c.DryRun {
@@ -404,6 +409,15 @@ parsedVersion:
 			}
 		}
 		return a.launchFamily(c, name, explicit)
+	}
+	if name == "headless" {
+		explicit := false
+		for _, step := range ctx.Path {
+			if step.Flag != nil && step.Flag.Name == "account" && !step.Resolved {
+				explicit = true
+			}
+		}
+		return a.headless(c, explicit)
 	}
 	if name == "login" {
 		return a.loginAccount(c)
@@ -620,7 +634,7 @@ parsedVersion:
 	}
 	fmt.Fprintln(a.Err, "sb: using "+line)
 	if headless {
-		return a.execWithHandoff(c, conf, d, order, pick)
+		return a.execWithHandoff(c, conf, d, order, pick, nil)
 	}
 	run, err := a.launchAndLog(c, conf, d, conf.Registry.Spec(pick), provider.TaskArgs(pick, c.Run.Task), false)
 	if err != nil {
@@ -665,6 +679,10 @@ func (a *App) loginAccount(c CLI) int {
 				return a.fail(1, "cannot create Grok home")
 			}
 		}
+	}
+	if !c.DryRun {
+		// The cached status predates this sign-in.
+		defer func() { _ = os.Remove(filepath.Join(a.stateDir(), statusCacheFile)) }()
 	}
 	if c.DryRun {
 		code, err := provider.Launch(spec, loginArgs, a.Home, a.Env, true, a.Execute)

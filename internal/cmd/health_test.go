@@ -195,7 +195,7 @@ func TestStatusHealthExhaustedThreshold(t *testing.T) {
 				t.Fatal(r.diag.String())
 			}
 			for _, line := range strings.Split(r.out.String(), "\n") {
-				if strings.HasPrefix(line, "codex\twork\t") && !strings.HasSuffix(line, "health="+tc.want) {
+				if strings.HasPrefix(line, "codex\twork\t") && !strings.Contains(line, "\thealth="+tc.want+"\t") {
 					t.Errorf("%q %s %.0f%%: %q want %s", tc.config, window, tc.used, line, tc.want)
 				}
 			}

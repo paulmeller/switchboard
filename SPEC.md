@@ -176,10 +176,54 @@ pinned run (`--account` or positional profile) records the cooldown, says it is
 pinned and keeps the child's exit status. Piped stdin goes to the first run
 only.
 
+## Status cache
+
+`sb status` keeps what it probed (login results, normalized quota values and the
+safe email domain) in `status-cache.json` (0600) in the state directory for
+`status_cache_ttl` (default "2m"; "0s" disables). It is reused only while it is
+younger than the TTL, lists the same accounts and no cached window has passed
+its reset. `sb status --refresh` probes again and bypasses the Claude and
+Grok usage caches. `sb login` discards the cache. Dry runs and timed-out probes never write
+it. Cooldowns are never cached: health is recomputed from current state on every
+call. JSON adds top-level `checked_at`, `cached`, `cache_age_seconds` and
+`cache_ttl_seconds`; each row adds `weekly_used_pct`, `weekly_resets_at`,
+`five_hour_used_pct`, `five_hour_resets_at`, `blocked_reason`, `remaining_pct`
+(100 minus the higher window), `quota_checked_at` and `quota_age_seconds`, null
+when unknown. The table adds Left and Age; plain rows end
+`health=<value>`, `left=<pct|null>`, `cache_age=<n>s`. Launch selection does not
+read this cache.
+
+## Headless runs
+
+`sb headless <claude|codex|agy|grok> [profile] --prompt-file FILE|- [--cwd DIR]
+[--yes] [--model M]` is one unattended run with the same flags for every family.
+It is a separate command because `sb run`/`sb exec` take a task as their only
+positional and route across families, so `sb run codex` already means the task
+"codex". `--cwd` defaults to the current directory. The prompt must be non-empty
+UTF-8 of at most 1 MiB.
+
+| Family | Command | Prompt |
+| --- | --- | --- |
+| claude | `claude -p [--dangerously-skip-permissions] [--model M]` | stdin |
+| codex | `codex exec --cd DIR [--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check] [-m M] -` | stdin |
+| agy | `agy --disable-slash-commands [--dangerously-skip-permissions] [--model M] --print PROMPT` | argument, at most 100 KiB |
+| grok | `grok --cwd DIR [--always-approve] [-m M] --prompt-file FILE` | file (`--single=PROMPT` for stdin and handoffs) |
+
+Bracketed bypass flags are passed only with `--yes`; without it each tool keeps
+its own approval policy and settings. That is not a read-only mode: a tool may
+still write (agy does in print mode), and a refused action may exit 0.
+The child also runs in DIR. Account `default_args` come first. Selection, pins
+(`[profile]` or `--account`), failover within the family, `--stop-at`, `--tag`,
+model validation, decision log (with no task text) and exit codes match the
+family commands. An argument prompt is visible in the local process list.
+`--dry-run` prints `account<TAB>cd DIR && command` (prompt text replaced by
+`<prompt>`) or, with `--json`, `dry_run`, `tool`, `profile`, `reason`, `cwd`,
+`command`, `prompt_via`, `prompt_file`, `approvals_bypassed` and `id`.
+
 ## Guardrails and model discovery
 
 `--stop-at P`, `--tag NAME` and `--no-model-check` are sb flags for the launch
-commands (claude, codex, agy, grok, run, exec) and, like all sb flags, go before
+commands (claude, codex, agy, grok, run, exec, headless) and, like all sb flags, go before
 a family name. `--stop-at` or `--tag` elsewhere, or an invalid value, is exit 2
 before anything happens.
 

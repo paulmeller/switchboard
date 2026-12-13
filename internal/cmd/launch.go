@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -56,44 +57,15 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 	// Environment and TOML pins apply only to task routing.
 	conf.Pin = pin
 	conf.StopAt = stopAt(c)
-	statePath := state.Path(a.Home, a.value("XDG_STATE_HOME"))
-	var s state.State
-	if pin == "" {
-		var err error
-		s, err = state.Load(statePath)
-		if err != nil {
-			return a.fail(2, err.Error())
-		}
-	}
 	logged := false
 	defer func() {
 		if !logged {
 			a.logDecision(c, conf, decision.Decision{ExplicitFamily: true, Source: "rules", Reason: "routing failed before account selection"})
 		}
 	}()
-	pick := provider.Account{}
-	reason := "pinned account; usage selection bypassed"
-	if pin != "" {
-		pick, _ = reg.Parse(pin)
-		if msg := a.stopAtPinned(c, conf, pick); msg != "" {
-			return a.fail(3, msg)
-		}
-	} else {
-		ctx, now := context.Background(), time.Now()
-		statuses := []provider.Status{}
-		for _, st := range a.statuses(ctx, reg) {
-			// Only shared-pool representatives are eligible without a pin.
-			if st.Tool == family && reg.Auto(st.Account) {
-				statuses = append(statuses, st)
-			}
-		}
-		rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
-		var candidates []picker.Candidate
-		pick, reason, candidates = picker.Pick(reg, []string{family}, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
-		if !pick.Valid() {
-			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+stopAtNote(conf, candidates, []string{family})+codexNote(conf, statuses, s, now))
-		}
-		a.reportStopAt(conf, candidates, []string{family}, pick)
+	pick, reason, code, err := a.selectFamily(c, conf, family, pin)
+	if err != nil {
+		return a.fail(code, err.Error())
 	}
 	d := decision.Decision{Record: decision.Record{Family: family, Account: pick.ID()}, ExplicitFamily: true, Source: "rules", Reason: reason}
 	if pin != "" {
@@ -156,6 +128,40 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		pick = next
 		d = decision.Decision{Record: decision.Record{Family: family, Account: pick.ID()}, ExplicitFamily: true, Source: "rules", Reason: "retry after limit"}
 	}
+}
+
+// selectFamily returns the pinned account, else the best eligible account of the
+// family. On error the int is the exit code.
+func (a *App) selectFamily(c CLI, conf config.Config, family, pin string) (provider.Account, string, int, error) {
+	reg := conf.Registry
+	none := provider.Account{}
+	if pin != "" {
+		pick, _ := reg.Parse(pin)
+		if msg := a.stopAtPinned(c, conf, pick); msg != "" {
+			return none, "", 3, errors.New(msg)
+		}
+		return pick, "pinned account; usage selection bypassed", 0, nil
+	}
+	statePath := state.Path(a.Home, a.value("XDG_STATE_HOME"))
+	s, err := state.Load(statePath)
+	if err != nil {
+		return none, "", 2, err
+	}
+	ctx, now := context.Background(), time.Now()
+	statuses := []provider.Status{}
+	for _, st := range a.statuses(ctx, reg) {
+		// Only shared-pool representatives are eligible without a pin.
+		if st.Tool == family && reg.Auto(st.Account) {
+			statuses = append(statuses, st)
+		}
+	}
+	rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
+	pick, reason, candidates := picker.Pick(reg, []string{family}, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
+	if !pick.Valid() {
+		return none, "", 3, errors.New("no eligible signed-in account; check sb status and local cooldowns" + stopAtNote(conf, candidates, []string{family}) + codexNote(conf, statuses, s, now))
+	}
+	a.reportStopAt(conf, candidates, []string{family}, pick)
+	return pick, reason, 0, nil
 }
 
 // onlyLimitText reports whether stdout holds nothing but the tool's plain-text

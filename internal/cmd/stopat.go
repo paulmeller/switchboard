@@ -17,7 +17,7 @@ import (
 	"switchboard/internal/usage"
 )
 
-var launchCommands = []string{"claude", "codex", "agy", "grok", "run", "exec"}
+var launchCommands = []string{"claude", "codex", "agy", "grok", "run", "exec", "headless"}
 
 // parsePercent accepts "97" or "97%" in (0, 100].
 func parsePercent(s string) (float64, bool) {
@@ -31,7 +31,7 @@ func checkLaunchFlags(c CLI, command string) string {
 		return ""
 	}
 	if !slices.Contains(launchCommands, command) {
-		return "--stop-at and --tag apply only to launches: sb claude|codex|agy|grok|run|exec"
+		return "--stop-at and --tag apply only to launches: sb claude|codex|agy|grok|run|exec|headless"
 	}
 	if _, ok := parsePercent(c.StopAt); c.StopAt != "" && !ok {
 		return "--stop-at must be a percentage above 0 and at most 100 (97 or 97%)"

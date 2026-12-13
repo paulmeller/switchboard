@@ -23,6 +23,8 @@ harvest_window_hours = 6
 usage_cache_ttl = "60s"
 # Per-account cache of live `claude -p /usage` results; "0s" disables it.
 claude_usage_cache_ttl = "3m"
+# How long `sb status` reuses probed login and quota; "0s" disables it.
+status_cache_ttl = "2m"
 # Both floors are finite 0..1; TOML-only settings in v0.1.
 account_floor = 0.5
 difficulty_floor = 0.5
