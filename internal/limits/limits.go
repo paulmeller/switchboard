@@ -29,6 +29,9 @@ import (
 const (
 	RateLimit  = "rate_limit"
 	UsageLimit = "usage_limit"
+	// OutOfCredits is a billing stop (credits or spend cap): no printed window
+	// reset explains it.
+	OutOfCredits = "out_of_credits"
 )
 
 // Hit is a recognized limit. ResetAt is nil when no future time was printed.
@@ -69,7 +72,8 @@ func Detect(tool string, tail []byte, exitCode int, now time.Time) (Hit, bool) {
 		if m.eventReset != nil {
 			eventReset = m.eventReset
 		}
-		// Prefer a usage limit, then a printed reset, then the later line.
+		// Prefer out of credits, then a usage limit, then a printed reset, then
+		// the later line.
 		if m.kind != "" && (best.kind == "" || m.score() >= best.score()) {
 			best = m
 		}
@@ -95,7 +99,10 @@ type match struct {
 
 func (m match) score() int {
 	n := 0
-	if m.kind == UsageLimit {
+	switch m.kind {
+	case OutOfCredits:
+		n += 4
+	case UsageLimit:
 		n += 2
 	}
 	if m.reset != nil {

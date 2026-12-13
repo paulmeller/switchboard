@@ -15,6 +15,7 @@ const (
 	SetByManual = "manual"
 
 	KindManual    = "manual"
+	KindCredits   = "out_of_credits"
 	SourceManual  = "manual"
 	SourceUsage   = "live usage"
 	SourceDefault = "default"
@@ -59,7 +60,7 @@ func (r Reasons) For(id string, until time.Time) (Reason, bool) {
 
 func safeLabel(r Reason) bool {
 	switch r.Kind {
-	case KindManual, "rate_limit", "usage_limit":
+	case KindManual, KindCredits, "rate_limit", "usage_limit":
 	default:
 		return false
 	}

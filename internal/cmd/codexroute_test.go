@@ -15,8 +15,21 @@ import (
 
 const (
 	hopOn       = "[handoff]\ncodex_account_hop = true\n"
+	hopOff      = "[handoff]\ncodex_account_hop = false\n"
 	heldSibling = "Codex primary limited; other Codex accounts not used (codex_account_hop off)"
 )
+
+// holdCodexPrimary opts a test config out of Codex account hopping, unless the
+// config already says which it wants.
+func holdCodexPrimary(config string) string {
+	switch {
+	case strings.Contains(config, "codex_account_hop"):
+		return config
+	case strings.Contains(config, "[handoff]"):
+		return strings.Replace(config, "[handoff]", "[handoff]\ncodex_account_hop = false", 1)
+	}
+	return config + "\n" + hopOff
+}
 
 // routeApp is a temp HOME with every account signed in and fake usage, with the
 // listed accounts cooled through `sb cooldown` on that temporary state.
@@ -25,7 +38,7 @@ func routeApp(t *testing.T, config string, src usage.Source, cooled ...string) (
 	var out, diag bytes.Buffer
 	a := App{
 		Home: t.TempDir(), Out: &out, Err: &diag, Probe: &fakeProbe{signed: true}, UsageSource: src,
-		Env: []string{writeConfig(t, config), "SB_CLASSIFIER_PROVIDER=off"},
+		Env: []string{writeConfig(t, holdCodexPrimary(config)), "SB_CLASSIFIER_PROVIDER=off"},
 		Execute: func(string, []string, []string) (int, error) {
 			t.Error("dry-run launched")
 			return 1, nil

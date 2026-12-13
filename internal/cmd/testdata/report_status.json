@@ -7,6 +7,9 @@
       "cooldown_until": "2099-01-01T11:00:00+11:00",
       "email_domain": null,
       "error": null,
+      "health": "cooldown",
+      "health_reason": "cooldown",
+      "health_until": "2099-01-01T11:00:00+11:00",
       "login_ok": true,
       "profile": "work",
       "tool": "claude"
@@ -18,6 +21,9 @@
       "cooldown_until": null,
       "email_domain": null,
       "error": null,
+      "health": "unknown",
+      "health_reason": null,
+      "health_until": null,
       "login_ok": true,
       "profile": "personal",
       "tool": "claude"
@@ -29,6 +35,9 @@
       "cooldown_until": null,
       "email_domain": null,
       "error": null,
+      "health": "unknown",
+      "health_reason": null,
+      "health_until": null,
       "login_ok": true,
       "profile": "work",
       "tool": "codex"
@@ -40,6 +49,9 @@
       "cooldown_until": null,
       "email_domain": null,
       "error": null,
+      "health": "ok",
+      "health_reason": null,
+      "health_until": null,
       "login_ok": true,
       "profile": "personal",
       "tool": "codex"
@@ -51,6 +63,9 @@
       "cooldown_until": null,
       "email_domain": null,
       "error": null,
+      "health": "unknown",
+      "health_reason": null,
+      "health_until": null,
       "login_ok": true,
       "profile": "personal",
       "tool": "agy"
@@ -62,6 +77,9 @@
       "cooldown_until": null,
       "email_domain": null,
       "error": null,
+      "health": "unknown",
+      "health_reason": null,
+      "health_until": null,
       "login_ok": true,
       "profile": "cli",
       "tool": "grok"

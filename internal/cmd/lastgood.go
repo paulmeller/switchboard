@@ -10,9 +10,6 @@ func restoreLastGood(rows []usage.Row, path string, dry bool) {
 	h := usage.LoadHistory(path)
 	for i := range rows {
 		r := &rows[i]
-		if r.Tool == "grok" {
-			continue
-		}
 		samples := h[r.Tool+"/"+r.Profile]
 		if r.Error != nil && r.WeeklyUsedPct == nil && r.FiveHourUsedPct == nil && len(samples) > 0 {
 			v := samples[len(samples)-1]

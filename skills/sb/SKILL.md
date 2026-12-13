@@ -54,9 +54,12 @@ Pinning:
 `sb status` and `sb usage` default to human tables. Never parse their aligned
 spacing or wording: agents and scripts must use `--json` (stable fields) or
 `--plain` (stable tab-separated rows). Status table columns are Tool, Account,
-Login, Cooldown, Domain and Note. Login status does not imply usable credits.
+Health, Login, Cooldown, Domain and Note. Login status does not imply usable credits.
 Plain status rows contain tool, profile, login, diagnostic, cooldown and
-`domain=<domain>` (or `domain=null`). JSON `accounts[]` includes `login_ok`,
+`domain=<domain>` (or `domain=null`), then `health=<value>`. Health is `ok`,
+`cooldown`, `out_of_credits`, `signed_out` or `unknown`; only `ok` means a
+quota reading showed room. JSON `accounts[]` includes `health`,
+`health_reason`, `health_until`, `login_ok`,
 `error`, `cooldown_until`, `cooldown_kind`, `cooldown_source`, and `cooldown_set_by`.
 
 Usage table columns are Tool, Account, Used this week, Used 5h, Status, Last read,
@@ -71,7 +74,9 @@ stale readings, and errors. Plain rows retain `weekly=used:<pct>`,
 `five_hour_resets_at`, `burn_pct_per_hour`, `burn_window`, `reaches_stop_at`,
 `login_ok`, `error`, `source`, and `extra`. Null means
 unknown, not zero. Sources include read-only live usage and cached snapshots;
-unavailable data stays null. Grok CLI can't report plan usage headlessly.
+unavailable data stays null. Grok usage is its
+weekly plan allowance. `blocked_reason` non-null means the account cannot run
+whatever the percentages say.
 
 ACP clients such as Zed can use sb as an agent; each prompt is a routed `sb exec`
 run and replies stream as `agent_message_chunk` text. In Zed `settings.json`:
@@ -87,10 +92,11 @@ permissions.
 When a launched CLI hits a rate or usage limit, sb sets a cooldown and skips
 cooled accounts for automatic selection. An `sb exec` job can continue on the
 next account with a briefing (default `max_handoffs = 2`). If a headless launch fails on a limit before stdout, it retries the original prompt without a briefing; unpinned non-TTY family launches also retry. Each launch starts with `sb: using <tool>/<profile>` on stderr. With
-`[handoff] codex_account_hop = false` (default), while the first configured
-Codex account (primary, `codex/work` by default) is cooled or exhausted at
+`[handoff] codex_account_hop = true` (default), another Codex account stands in
+for a limited one. With it false, while the first configured Codex account
+(primary, `codex/work` by default) is cooled or exhausted at
 `usage_exhausted_pct` (default 95), no Codex account is automatically picked
-for new runs or handoffs. Setting it to true allows that; pins are unaffected.
+for new runs or handoffs. Pins are unaffected either way.
 
 Exit codes:
 

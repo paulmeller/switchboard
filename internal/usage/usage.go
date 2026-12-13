@@ -36,6 +36,9 @@ type Row struct {
 	BurnWindow       *string        `json:"burn_window"`
 	ReachesStopAt    *string        `json:"reaches_stop_at"`
 	LastGoodAt       *string        `json:"last_good_at"`
+	// BlockedReason is set when the source itself says the account cannot run,
+	// whatever the window percentages show.
+	BlockedReason *string `json:"blocked_reason"`
 }
 type Report struct {
 	SchemaVersion int    `json:"schema_version"`
@@ -88,7 +91,16 @@ type Data struct {
 	WeeklyReset *string        `json:"weekly_resets_at"`
 	Five        *float64       `json:"five_hour_used_pct"`
 	FiveReset   *string        `json:"five_hour_resets_at"`
+	Blocked     string         `json:"-"` // a Blocked* constant, or empty
 }
+
+// Blocked values, from a source's own account state.
+const (
+	BlockedCredits = "out_of_credits"
+	BlockedUsage   = "usage_limit"
+	BlockedRate    = "rate_limit"
+)
+
 type Source interface {
 	Read(context.Context, string, string) (Data, error)
 }
@@ -278,15 +290,6 @@ func CollectRows(ctx context.Context, source Source, timeout time.Duration, now 
 		r.CheckedAt = now.UTC().Format(time.RFC3339)
 		if got.e != nil || !valid(got.d, now) {
 			msg := "no verified safe source; quota unavailable"
-			if errors.Is(got.e, errGrokUnavailable) {
-				msg = errGrokUnavailable.Error()
-			}
-			if errors.Is(got.e, errGrokMissing) {
-				msg = errGrokMissing.Error()
-			}
-			if errors.Is(got.e, errGrokSchema) {
-				msg = errGrokSchema.Error()
-			}
 			var safe safeError
 			if errors.As(got.e, &safe) {
 				msg = safe.Error()
@@ -304,6 +307,10 @@ func CollectRows(ctx context.Context, source Source, timeout time.Duration, now 
 		r.WeeklyResetsAt = sydneyReset(d.WeeklyReset)
 		r.FiveHourUsedPct = d.Five
 		r.FiveHourResetsAt = sydneyReset(d.FiveReset)
+		if d.Blocked != "" {
+			blocked := d.Blocked
+			r.BlockedReason = &blocked
+		}
 		src := d.Source
 		if src == "" {
 			src = "cached normalized snapshot"

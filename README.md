@@ -128,11 +128,12 @@ for an executable `grok` (or `grok.exe`) in `$GROK_HOME/bin`, then in
 `.grok/bin` under the account's `home`, then under your home (normally
 `~/.grok/bin/grok`). Status, doctor, launches and usage all follow this order. Other tools must be on `PATH`.
 
-**Grok usage:** the `grok` usage row runs `grok usage --json`. On Grok's shell
-route the installed CLI can't report plan usage headlessly (that needs Grok's
-background service, the daemon route), so the row says so and its quota fields
-are null. Unknown usage is never treated as exhausted. `sb` does not start the
-service or read Grok's usage any other way.
+**Grok usage:** `sb` asks the Grok CLI itself, through `grok agent --no-leader
+stdio` and the billing request behind Grok's own `/usage`. No prompt is sent and
+no background service is needed or started. The weekly allowance fills
+`weekly_used_pct` and `weekly_resets_at`, cached like Claude usage. That request
+is an extension of the CLI rather than a documented contract, so a Grok release
+can break it; the row then shows an error and null quota, never a guess.
 
 ```toml
 [[tool_accounts]]
@@ -286,7 +287,7 @@ apart; mutating calls are never retried.
      never fall back to metered `grok` unless `allow_metered_fallback = true`
      or `grok` is explicitly selected.
    - Another Codex account does not stand in for a limited first (primary) one
-     unless `codex_account_hop = true` (see [Mid-task handoff](#mid-task-handoff)).
+     when `codex_account_hop = false` (see [Mid-task handoff](#mid-task-handoff)).
 4. **Headless & Grokbot MCP integration:**
    - `sb exec "<task>"` runs the selected CLI non-interactively (`claude -p`,
      `codex exec`, `agy --print`, or `grok -p`) so scripts and orchestrators
@@ -300,6 +301,19 @@ apart; mutating calls are never retried.
 6. **Handoff:** a headless job that hits a limit continues on the next account
    (see [Mid-task handoff](#mid-task-handoff)).
 
+### Account health
+
+`sb status` shows whether each account can run now, not only whether it is
+signed in: `ok`, `cooldown (reason) until ...`, `out of credits`, `signed out`
+or `unknown`. `ok` needs a quota reading with room left. JSON adds `health`,
+`health_reason` and `health_until`; plain rows end `health=<value>`. Codex's own
+account state (credits depleted, spend cap, usage not allowed) marks an account
+out of credits even when its percentages look fine.
+
+Launches without a terminal that hit a limit retry on the next account of the
+same family, unless you pinned one (`--account` or `sb codex work`). Interactive
+sessions are never restarted; the next launch skips the limited account.
+
 ### Reading `sb usage`
 
 - Default `sb usage` and `sb status` output is a human table. Agents and scripts
@@ -310,15 +324,15 @@ apart; mutating calls are never retried.
   Status is available, exhausted, cooldown or unavailable. Stale last-good values
   retain their status and show their read time; cooldown takes precedence over
   exhaustion, stale readings and source errors.
-- Status columns are Tool, Account, Login, Cooldown, Domain and Note. Login does
-  not imply usable credits.
+- Status columns are Tool, Account, Health, Login, Cooldown, Domain and Note.
+  Login does not imply usable credits.
 - Plain usage rows retain `weekly=used:<pct>`, `five_hour=used:<pct>` and
   `domain=<domain>` labels (`null` when unknown), followed by `burn=` and
   `stop=`, or `five_hour=none (Ultra)`.
   Plain status rows include the diagnostic, cooldown and `domain=` labels.
 - Exhausted accounts are excluded from automatic selection; pins still work.
 - Each launch prints `sb: using <account>` on stderr.
-- A headless run that fails on a limit before any stdout sets a cooldown and retries the original prompt on the next eligible account. Pins never hop, and `codex_account_hop=false` still blocks other Codex accounts.
+- A headless run that fails on a limit before any stdout sets a cooldown and retries the original prompt on the next eligible account. Pins never hop, and `codex_account_hop = false` blocks other Codex accounts.
 
 - Burn/h and plain `burn=` show percentage points per hour for the binding window
   and Stop at and plain `stop=` show Sydney time at the configured exhaustion threshold.
@@ -369,7 +383,7 @@ sources as `sb usage`) and cools it down only if a weekly or five-hour window is
 - `claude` needs a live `/usage` directory (`config_dir`, or
   `~/.local/share/claude-usage/{work,personal}`) or a statusline snapshot.
 - `agy` checks the primary (Gemini) windows only.
-- `grok` has **no** usage source, so interactive Grok limits are not detected.
+- `grok` checks its weekly allowance.
 - A short-lived per-minute rate limit is not visible this way.
 
 **Until when:** the reset the CLI printed; else the reset of the fully used usage
@@ -384,6 +398,7 @@ using another model.
 [cooldown]
 auto = true       # false: never set cooldowns automatically
 default = "1h"    # used when no reset time is known
+out_of_credits = "6h"  # same, for credit or spend-cap stops
 ```
 
 ```sh
@@ -427,24 +442,22 @@ hold: Antigravity is never reached from another family; in a shared
 other member replaces it; metered `grok` needs `allow_metered_fallback = true`
 or to have been selected for the job.
 
-**Codex accounts:** in [openai/codex#20884](https://github.com/openai/codex/issues/20884)
-an OpenAI staff member wrote "You should not be using multiple accounts to
-circumvent the rate limits of your subscription plan." So after a Codex limit,
-`sb` does not hand the job to another Codex account (directly or later in the
-chain); it moves to another family, such as Claude. `codex_account_hop = true`
-allows it. Codex limits still set cooldowns either way.
+**Codex accounts:** by default (`codex_account_hop = true`) Codex accounts
+stand in for each other like every other family, both for new runs and for
+handoff. Be aware that in
+[openai/codex#20884](https://github.com/openai/codex/issues/20884) an OpenAI
+staff member wrote "You should not be using multiple accounts to circumvent the
+rate limits of your subscription plan." If that applies to you, set
+`codex_account_hop = false`.
 
-The same setting covers **new** runs (`sb "<task>"`, `sb run`, `sb exec`, MCP
-`sb_exec` and `sb_route`, `sb classify`, `sb codex`) and handoff targets. The
-first configured Codex account is the **primary** (`codex/work` by default).
-While it is cooling down, or at `usage_exhausted_pct` on a known window, no Codex
-account is picked automatically: task routing and handoff move to another family,
-or stop with no eligible account (`sb codex` exits `3`). A primary that is merely
-signed out (or of unknown login) is not limited, so your other Codex accounts are
-used as usual, as they are while the primary is fine. Pins (`--account`,
-`SB_ACCOUNT`, TOML `pin`, `sb codex personal`) are unaffected. `--json`
-candidates explain a held account in `skipped`. `codex_account_hop = true` lets
-another account stand in for a limited primary.
+With it off, the first configured Codex account is the **primary**
+(`codex/work` by default). While it is cooling down, or at
+`usage_exhausted_pct` on a known window, no Codex account is picked
+automatically by `sb "<task>"`, `sb run`, `sb exec`, MCP `sb_exec` and
+`sb_route`, `sb classify`, `sb codex` or a handoff: they move to another family,
+or stop with no eligible account (`sb codex` exits `3`), and `--json` candidates
+explain a held account in `skipped`. A primary that is merely signed out (or of
+unknown login) is not limited. Pins are unaffected either way.
 
 **No handoff** for pinned runs (`--account`, `SB_ACCOUNT`, TOML `pin`; `sb` says
 so), for interactive launches (`sb "<task>"`, `sb claude`, ...), when `sb` is
@@ -459,7 +472,7 @@ means nothing could be launched.
 [handoff]
 enabled = true
 max_handoffs = 2          # per job; 0 disables
-codex_account_hop = false
+codex_account_hop = true  # false: one Codex limit never moves work to another Codex account
 briefing_max_bytes = 8192 # 1024..65536
 ```
 

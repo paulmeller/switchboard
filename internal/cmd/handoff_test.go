@@ -38,7 +38,7 @@ func newHandoffRig(t *testing.T, config, limited string, env ...string) *handoff
 		"FAKE_RECORD=" + record, "FAKE_LIMITED=" + limited, "CLAUDE_OAUTH_TOKEN_2=fixture",
 		"GIT_CEILING_DIRECTORIES=" + filepath.Dir(work), "GIT_CONFIG_NOSYSTEM=1",
 	}, env...)
-	r := &handoffRig{limitRig: newLimitRig(t, config, env...), record: record}
+	r := &handoffRig{limitRig: newLimitRig(t, holdCodexPrimary(config), env...), record: record}
 	bin := strings.TrimPrefix(r.app.Env[0], "PATH=")
 	for _, tool := range []string{"claude", "codex", "agy", "grok"} {
 		if err := os.WriteFile(filepath.Join(bin, tool), script, 0o700); err != nil {
@@ -531,7 +531,7 @@ func TestImmediateLimitRetryAndLaunchNotice(t *testing.T) {
 		{"retry", "[handoff]\ncodex_account_hop = true", "codex/work", []string{"codex", "exec", "prompt"}, 0, "codex/work codex/personal"},
 		{"positional pin", "[handoff]\ncodex_account_hop = true", "codex/personal", []string{"codex", "personal", "exec", "prompt"}, 1, "codex/personal"},
 		{"flag pin", "[handoff]\ncodex_account_hop = true", "codex/work", []string{"--account", "codex/work", "codex", "exec", "prompt"}, 1, "codex/work"},
-		{"hop disabled", "", "codex/work", []string{"codex", "exec", "prompt"}, 1, "codex/work"},
+		{"hop disabled", "[handoff]\ncodex_account_hop = false", "codex/work", []string{"codex", "exec", "prompt"}, 1, "codex/work"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newHandoffRig(t, tc.config, tc.limited, "FAKE_CONSUME_STDIN=1")

@@ -347,10 +347,10 @@ func TestInteractivePostRunCheck(t *testing.T) {
 			t.Fatal(until, why)
 		}
 	})
-	t.Run("grok has no usage source", func(t *testing.T) {
+	t.Run("grok without a quota reading", func(t *testing.T) {
 		r := newLimitRig(t, "")
 		r.app.Terminal = &tty
-		r.app.UsageSource = forbiddenUsage{t}
+		r.app.UsageSource = usage.Unsupported{}
 		if r.run("grok", "cli") != 0 {
 			t.Fatal(r.diag.String())
 		}
@@ -413,7 +413,7 @@ func TestCooldownClear(t *testing.T) {
 	if r.run("cooldown", "codex/work", "--clear") != 0 || !strings.Contains(r.out.String(), "no cooldown to clear") {
 		t.Fatal(r.out.String())
 	}
-	if r.run("--plain", "status") != 0 || !strings.Contains(r.out.String(), "claude\twork\tsigned-in\t-\tcooldown until ") || !strings.Contains(r.out.String(), "(manual)") || !strings.Contains(r.out.String(), "codex\twork\tsigned-in\t-\t-\tdomain=null\n") {
+	if r.run("--plain", "status") != 0 || !strings.Contains(r.out.String(), "claude\twork\tsigned-in\t-\tcooldown until ") || !strings.Contains(r.out.String(), "(manual)") || !strings.Contains(r.out.String(), "codex\twork\tsigned-in\t-\t-\tdomain=null\thealth=unknown\n") {
 		t.Fatal(r.out.String())
 	}
 }
