@@ -210,7 +210,8 @@ UTF-8 of at most 1 MiB.
 | grok | `grok --cwd DIR [--always-approve] [-m M] --prompt-file FILE` | file (`--single=PROMPT` for stdin and handoffs) |
 
 Bracketed bypass flags are passed only with `--yes`; without it each tool keeps
-its own approval policy, and an action needing approval is refused or fails.
+its own approval policy and settings. That is not a read-only mode: a tool may
+still write (agy does in print mode), and a refused action may exit 0.
 The child also runs in DIR. Account `default_args` come first. Selection, pins
 (`[profile]` or `--account`), failover within the family, `--stop-at`, `--tag`,
 model validation, decision log (with no task text) and exit codes match the

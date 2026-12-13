@@ -331,10 +331,21 @@ sb --dry-run --no-log headless grok --prompt-file task.md   # print, do not run
 ```
 
 The same flags work for `claude`, `codex`, `agy` and `grok`; `sb` translates
-them into each CLI's own non-interactive options. `--yes` is what allows the
-tool to act without asking (it adds the permission or sandbox bypass flags), so
-use it only where that is acceptable. Without a profile the account is chosen
-and fails over within the family. `sb exec 'task'` remains the way to let `sb`
+them into each CLI's own non-interactive options. `--yes` adds the tool's
+permission or sandbox bypass flags, so use it only where that is acceptable.
+
+Without `--yes`, `sb` adds no bypass flag, but each tool still applies its own
+defaults and settings, so this is **not a read-only mode**. In a smoke test
+asking each tool to write a file in an empty repository (agy 1.5.30, codex-cli
+0.163.0, Claude Code 2.1.346): Claude and Codex did not write it, Grok reported
+that it needed approval, and Antigravity wrote it anyway. All four exited `0`,
+so the exit status does not show that an action was refused. Codex without
+`--yes` also refuses to run outside a trusted directory such as a git
+repository.
+
+Without a profile the account is chosen
+and fails over within the family (between Codex accounts only with
+`codex_account_hop = true`). `sb exec 'task'` remains the way to let `sb`
 choose the family too.
 
 ### Guardrails: `--stop-at`, `--tag`, `--watch`
