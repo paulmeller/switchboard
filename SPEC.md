@@ -4,7 +4,7 @@
 A local-first Go CLI that selects among your own coding CLI logins and launches the genuine tool with exec. No provider traffic proxy, token store, OAuth extraction/refresh implementation, or subscription API emulation. Pluggable provider adapters; honest support documentation.
 
 ## CLI contract
-Use Kong, `cmd/sb` and `internal/`, colocated tests, gofumpt/goimports. Data to stdout, diagnostics to stderr. Human default, stable `--plain`, one-document `--json`, `--version`, `--no-input`, `--dry-run`, help and NO_COLOR. Validate before acting. Exit 0 success, 1 operation failure, 2 usage/config validation, 3 no eligible account. `sb schema --json` describes the actual command tree and contracts. Linux and macOS, including darwin/arm64. `make ci` = pinned formatting check, vet, tests and build. No secrets in output, errors, schema, config, tests, subprocess diagnostics, or logs.
+Use Kong, `cmd/sb` and `internal/`, colocated tests, gofumpt/goimports. Data to stdout, diagnostics to stderr. Human default, stable `--plain`, one-document `--json`, `--version`, `--no-input`, `--dry-run`, help and NO_COLOR. Validate before acting. Exit 0 success, 1 operation failure, 2 usage/config validation, 3 no eligible account (including none under `--stop-at`). `sb schema --json` describes the actual command tree and contracts. Linux and macOS, including darwin/arm64. `make ci` = pinned formatting check, vet, tests and build. No secrets in output, errors, schema, config, tests, subprocess diagnostics, or logs.
 
 ## Launcher behavior
 Launchers default to `work` when no profile is given, consume `work`/`personal` if present, forward all remaining argv unchanged, resolve the real executable on PATH, then exec. Grok only: when PATH has no `grok`, an executable regular file `grok` or `grok.exe` is used, looked up in `$GROK_HOME/bin` (`GROK_HOME` is the grok folder itself), then `.grok/bin` under `HOME` (both from the account's mapped environment), then `.grok/bin` under the user's home; relative directories are ignored. Status, doctor, launches and usage share this lookup.
@@ -175,6 +175,56 @@ terminal session is never restarted (the next launch skips the account), and a
 pinned run (`--account` or positional profile) records the cooldown, says it is
 pinned and keeps the child's exit status. Piped stdin goes to the first run
 only.
+
+## Guardrails and model discovery
+
+`--stop-at P`, `--tag NAME` and `--no-model-check` are sb flags for the launch
+commands (claude, codex, agy, grok, run, exec) and, like all sb flags, go before
+a family name. `--stop-at` or `--tag` elsewhere, or an invalid value, is exit 2
+before anything happens.
+
+**--stop-at P** (0 < P <= 100, `%` optional). The binding quota is the higher of
+the known weekly and five-hour windows; a blocked account counts as 100. For
+this invocation P replaces `usage_exhausted_pct` in selection, failover and
+handoff, so it can be lower or higher. Accounts at or above P are skipped and
+named on stderr. A pinned account at or above P is refused and never replaced.
+No account left is exit 3. Unknown usage never blocks: sb warns that it is
+proceeding. The check happens before a launch only; a running job is not
+interrupted. Readings may come from `usage_cache_ttl`.
+
+**--tag NAME** (`[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}`). Every account run (each
+failover or handoff separately) reads that account's usage live before and after
+and appends to `tags.jsonl` in the state directory (0600, rotated once at 5 MiB):
+schema_version, tag, account, start, end, duration_ms, exit_code, before, after
+(the four window fields, or null). No task text, argv or output. Informational
+calls and dry runs record nothing.
+
+`sb usage --by-tag` reads only those files. A run's delta counts when both
+readings exist, the window's reset is unchanged (within 10 minutes) and usage did
+not fall; otherwise it is unmeasured, not zero. Deltas are account-wide over the
+run, so concurrent work on the account is included, and sources reporting whole
+percentages show small runs as 0.
+
+**sb usage --watch** repeats the report every `--interval` (default 1m, at least
+1s; reads never overlap), `--count N` bounds it, and `--json` emits one document
+per line. `--alert-at P` (also valid without --watch) prints
+`sb: alert: <account> <window> N% used (threshold P%)` on stderr once per
+crossing. SIGINT, SIGTERM and SIGHUP exit 0.
+
+**sb models <tool> [profile]** (profile defaults to the tool's first account).
+Source `config` is `[[tool_accounts]] models`, which replaces discovery. Else
+`live`: Codex app-server `model/list` (hidden included), Grok `agent stdio`
+`initialize`, `agy models`. Claude Code has no listing command, so Claude is
+`static`, a list maintained in sb that may be incomplete. JSON: account, source,
+source_detail, authoritative, models [{id, label (omitted if none), default,
+hidden}], error. An unreadable live list is exit 1.
+
+A launch naming a model (`--model`, `-m` for codex and grok, Codex `-c model=`,
+including default_args; arguments after `--` ignored) is refused with exit 2 only
+when an authoritative list (live and complete, or config) lacks it. Static or
+incomplete lists and failed reads warn and pass it through. Live lists are cached
+for an hour and re-read before any refusal. No check for Codex `--oss`,
+`--local-provider`, `--profile` or `-c model_provider=`.
 
 ## Mid-task handoff
 

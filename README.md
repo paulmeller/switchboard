@@ -314,6 +314,40 @@ Launches without a terminal that hit a limit retry on the next account of the
 same family, unless you pinned one (`--account` or `sb codex work`). Interactive
 sessions are never restarted; the next launch skips the limited account.
 
+### Guardrails: `--stop-at`, `--tag`, `--watch`
+
+sb's own flags go **before** the tool name.
+
+```sh
+sb --stop-at 97 codex -- exec 'fix the tests'   # skip Codex accounts at 97% or more
+sb --stop-at 90% exec 'implement the parser'    # same, for a routed headless run
+sb --tag review-42 exec 'review the branch'     # record who ran it and what it used
+sb usage --by-tag                               # per-tag, per-account totals
+sb usage --watch --interval 5m --alert-at 90    # until Ctrl-C
+```
+
+- `--stop-at` checks the higher of the weekly and 5-hour windows before a launch
+  and replaces `usage_exhausted_pct` for that run. A pinned account over the
+  threshold is refused. Nothing left exits `3`. **Unknown usage proceeds with a
+  warning.** A job already running is not stopped.
+- `--tag` reads the account's usage before and after each run (a few extra
+  seconds). The change is account-wide, so parallel work counts too, and
+  whole-percent sources show small runs as 0. Only tag, account, times, exit code
+  and percentages are stored.
+
+### Models
+
+```sh
+sb models codex work
+sb models claude --json
+```
+
+Codex, Grok and Antigravity lists are read live from the CLI. Claude has no
+listing command, so its list is maintained in `sb` and labelled `static`. Set
+`models = ["..."]` on a `[[tool_accounts]]` entry to replace a list. A launch
+asking for a model that a live or configured list lacks fails fast with exit `2`
+and the supported names; `--no-model-check` skips that.
+
 ### Reading `sb usage`
 
 - Default `sb usage` and `sb status` output is a human table. Agents and scripts
@@ -526,8 +560,8 @@ command and JSON contract.
 
 - `0` — success (including partial `usage` success)
 - `1` — operational or all-source failure
-- `2` — invalid arguments or config
-- `3` — no eligible signed-in account
+- `2` — invalid arguments or config, or a `--model` the account does not support
+- `3` — no eligible signed-in account, including none under `--stop-at`
 
 ## Development
 
