@@ -97,12 +97,26 @@ Codex account (primary, `codex/work` by default) is cooled or exhausted at
 `usage_exhausted_pct` (default 95), no Codex account is automatically picked
 for new runs or handoffs. Setting it to true allows that; pins are unaffected.
 
+Guardrails (sb flags go before a family name):
+
+```sh
+sb --stop-at 97 exec 'task'     # skip accounts at or above 97%; exit 3 if none
+sb --tag review-42 exec 'task'  # record per-account usage change for this tag
+sb usage --by-tag --json        # per-tag totals (local state only)
+sb models codex work --json     # supported models and where the list came from
+sb usage --watch --interval 5m --alert-at 90
+```
+
+`--stop-at` proceeds, with a warning, when usage is unknown. `--model` values
+missing from a live or configured list fail with exit 2 before launch; the Claude
+list is static and only warns. `--no-model-check` skips the check.
+
 Exit codes:
 
 - `0`: success; use the output.
 - `1`: sb operational failure or a child exit of 1. Read sb's `sb: ...` stderr
   lines for the account and reason where available, and check `sb status`.
-- `2`: invalid arguments or config; fix the command or config before retrying.
+- `2`: invalid arguments, config or unsupported model; fix before retrying.
 - `3`: no eligible signed-in account; nothing was launched (includes a pinned
   routed run whose account is signed out or in cooldown). Run `sb status` and
   `sb usage --json`; wait for a cooldown/reset or pin another signed-in account

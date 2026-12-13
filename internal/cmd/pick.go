@@ -40,7 +40,7 @@ func (a *App) pickAccount(c CLI) int {
 	c.DryRun = true
 	rows := a.selectionUsage(ctx, c, conf, statuses, cooldown, path, now)
 	choose := func(st []provider.Status) (provider.Account, string, []picker.Candidate) {
-		return picker.Pick(conf.Registry, []string{family}, st, cooldown, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
+		return picker.Pick(conf.Registry, []string{family}, st, cooldown, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
 	}
 	_, _, candidates := choose(statuses)
 	if min > 0 {

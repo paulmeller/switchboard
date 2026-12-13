@@ -44,14 +44,27 @@ type CLI struct {
 	Version            bool     `help:"Print version."`
 	Config             string   `help:"Config TOML path." env:"SB_CONFIG"`
 	Account            string   `help:"Hard pin tool/profile; for feedback, correct the account." env:"SB_ACCOUNT"`
+	StopAt             string   `name:"stop-at" help:"Launches: skip accounts whose binding quota is at or above this percent (97 or 97%); exit 3 if none is left."`
+	Tag                string   `help:"Launches: record this run's account, times and usage change under a tag (sb usage --by-tag)."`
+	NoModelCheck       bool     `help:"Launches: pass --model through without checking it against the account's model list."`
 	Claude             Launch   `cmd:"" passthrough:"" help:"Balance Claude accounts and exec; optional profile pin."`
 	Codex              Launch   `cmd:"" passthrough:"" help:"Balance Codex accounts and exec; optional profile pin."`
 	Agy                Launch   `cmd:"" passthrough:"" help:"Balance configured Antigravity accounts and exec; optional profile pin."`
 	Grok               Launch   `cmd:"" passthrough:"" help:"Balance configured Grok accounts and exec; optional profile pin."`
 	Status             struct{} `cmd:"" help:"Check launch account login states, not credits."`
 	Doctor             struct{} `cmd:"" help:"Check local prerequisites without changing them."`
-	Usage              struct{} `cmd:"" help:"Read safe live usage; unknown values remain null."`
-	Pick               struct {
+	Usage              struct {
+		ByTag    bool          `help:"Report recorded --tag runs instead of live usage (local state only)."`
+		Watch    bool          `help:"Repeat the report until interrupted."`
+		Interval time.Duration `help:"Time between --watch reports (at least 1s)." default:"1m"`
+		Count    int           `help:"Stop --watch after this many reports (0 means no limit)."`
+		AlertAt  string        `help:"Warn on stderr when a window is at or above this percent."`
+	} `cmd:"" help:"Read safe live usage; unknown values remain null."`
+	Models struct {
+		Tool    string `arg:"" help:"claude, codex, agy or grok."`
+		Profile string `arg:"" optional:"" help:"Configured profile (default: the tool's first account)."`
+	} `cmd:"" help:"List the models an account supports, and where the list came from."`
+	Pick struct {
 		Family      string  `arg:"" help:"Family: claude, codex, agy or grok."`
 		MinHeadroom float64 `help:"Minimum known headroom percentage (0..100)."`
 	} `cmd:"" help:"Print the next eligible account without writing state."`
@@ -97,6 +110,8 @@ type App struct {
 	Probe       provider.Probe
 	Execute     provider.Runner
 	UsageSource usage.Source
+	// ModelRunner reads live model lists (tests).
+	ModelRunner usage.Runner
 	Classifier  classifier.Classifier
 	// Terminal overrides terminal detection of Out (tests).
 	Terminal *bool
@@ -140,10 +155,10 @@ func (a *App) fail(code int, msg string) int {
 }
 
 func normalize(args []string) []string {
-	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
+	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
-		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" {
+		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" || v == "--stop-at" || v == "--tag" {
 			i++
 			continue
 		}
@@ -240,6 +255,9 @@ parsedVersion:
 		return a.fail(2, "a command or task is required; use sb --help")
 	}
 	name := base[0]
+	if msg := checkLaunchFlags(c, name); msg != "" {
+		return a.fail(2, msg)
+	}
 	if name == "help" {
 		if c.Help.Agent {
 			if _, err := io.WriteString(a.Out, sbguide.Guide); err != nil {
@@ -255,7 +273,7 @@ parsedVersion:
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
 			"burn": "binding-window percentage points per hour over the current cycle, with at least five minutes of samples in the last hour; stop is null if after reset", "entry_keys": map[string]string{"burn_pct_per_hour": "number|null", "burn_window": "weekly|five_hour|null", "reaches_stop_at": "RFC3339 Australia/Sydney|null", "tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "blocked_reason": "out_of_credits|usage_limit|rate_limit|null; the source's own account state", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok agent stdio x.ai/billing (cached claude_usage_cache_ttl); unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
-		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
+		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "guardrails_contract": guardrailsContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "acp" {
 		if c.DryRun {
@@ -285,115 +303,16 @@ parsedVersion:
 		return a.pickAccount(c)
 	}
 	if name == "usage" {
-		// Like registry(), but the cache TTL is needed too.
-		conf, err := config.Load(a.configPath(c), "", "")
-		reg := conf.Registry
-		if err != nil {
-			return a.fail(2, err.Error())
-		}
-		source := a.UsageSource
-		if source == nil {
-			source = a.liveUsage(c, conf)
-		}
-		r, code := usage.Collect(background, source, reg, 5*time.Second, time.Now())
-		now := time.Now()
-		statuses := []provider.Status{}
-		if a.UsageSource == nil {
-			statuses = a.statuses(background, reg)
-		}
-		for i := range r.Accounts {
-			for _, st := range statuses {
-				if st.Tool == r.Accounts[i].Tool && st.Profile == r.Accounts[i].Profile {
-					r.Accounts[i].EmailDomain = st.EmailDomain
-					break
-				}
+		intervalSet := false
+		for _, step := range ctx.Path {
+			if step.Flag != nil && step.Flag.Name == "interval" && !step.Resolved {
+				intervalSet = true
 			}
 		}
-		restoreLastGood(r.Accounts, filepath.Join(filepath.Dir(state.Path(a.Home, a.value("XDG_STATE_HOME"))), "usage-last-good.json"), c.DryRun)
-		history := usage.LoadHistory(filepath.Join(filepath.Dir(state.Path(a.Home, a.value("XDG_STATE_HOME"))), "usage-last-good.json"))
-		if c.DryRun {
-			history.Add(r.Accounts, now)
-		}
-		cooldowns, err := state.Load(state.Path(a.Home, a.value("XDG_STATE_HOME")))
-		if err != nil {
-			return a.fail(2, err.Error())
-		}
-		lines := []string{"Usage (read-only sources; login is not a credit claim)"}
-		table := [][]string{{"Tool", "Account", "Used this week", "Used 5h", "Status", "Last read", "Burn/h", "Stop at", "Domain", "Note"}}
-		for i := range r.Accounts {
-			v := &r.Accounts[i]
-			status := "available"
-			if v.BlockedReason != nil && *v.BlockedReason == usage.BlockedCredits {
-				status = "out of credits"
-			} else if v.BlockedReason != nil || (v.WeeklyUsedPct != nil && *v.WeeklyUsedPct >= conf.UsageExhaustedPct) || (v.FiveHourUsedPct != nil && *v.FiveHourUsedPct >= conf.UsageExhaustedPct) {
-				status = "exhausted"
-			}
-			if until := cooldowns[v.Tool+"/"+v.Profile]; until.After(now) {
-				t := sydneyRFC3339(until)
-				v.CooldownUntil = &t
-				status = "cooldown until " + sydneyClock(until, now)
-			}
-			humanStatus := status
-			note, lastRead := "-", "-"
-			if v.Error != nil && !v.Stale && v.CooldownUntil == nil && status == "available" {
-				humanStatus = "unavailable"
-				note = *v.Error
-			}
-			if v.Stale && v.LastGoodAt != nil {
-				if at, err := time.Parse(time.RFC3339, *v.LastGoodAt); err == nil {
-					lastRead = sydneyClock(at, now)
-				}
-			}
-			if v.Error != nil && !v.Stale && v.CooldownUntil == nil && status == "available" {
-				status = *v.Error
-			}
-			if v.Stale {
-				if at, err := time.Parse(time.RFC3339, *v.LastGoodAt); err == nil {
-					status += "; last read " + sydneyClock(at, now)
-				}
-			}
-			rate, window, stop := history.Burn(*v, now, conf.UsageExhaustedPct)
-			v.BurnPctPerHour, v.BurnWindow = rate, window
-			burnText, stopText := "n/a", "n/a"
-			if rate != nil {
-				burnText = fmt.Sprintf("%+.1f%%/h", *rate)
-			}
-			if stop != nil {
-				t := sydneyRFC3339(*stop)
-				v.ReachesStopAt = &t
-				if !stop.After(now) {
-					stopText = "now"
-				} else {
-					stopText = sydneyClock(*stop, now)
-				}
-			}
-			five := usedPercent(v.FiveHourUsedPct)
-			if v.Extra["five_hour_window"] == "none" {
-				five = "none (Ultra)"
-			}
-			weekCell, fiveCell, domain := "-", "-", "-"
-			if v.WeeklyUsedPct != nil {
-				weekCell = percent(v.WeeklyUsedPct)
-			}
-			if v.FiveHourUsedPct != nil {
-				fiveCell = percent(v.FiveHourUsedPct)
-			}
-			if v.Extra["five_hour_window"] == "none" {
-				fiveCell = "none (Ultra)"
-			}
-			if v.EmailDomain != nil {
-				domain = *v.EmailDomain
-			}
-			table = append(table, []string{v.Tool, v.Profile, weekCell, fiveCell, humanStatus, lastRead, burnText, stopText, domain, note})
-			lines = append(lines, fmt.Sprintf("%s\t%s\tweekly=%s\tfive_hour=%s\t%s\tdomain=%s\tburn=%s\tstop=%s", v.Tool, v.Profile, usedPercent(v.WeeklyUsedPct), five, status, domainText(v.EmailDomain), burnText, stopText))
-		}
-		if !c.JSON && !c.Plain {
-			lines = append(lines[:1], alignedTable(table)...)
-		}
-		if e := a.emit(c, r, lines); e != 0 {
-			return e
-		}
-		return code
+		return a.usageCommand(c, intervalSet)
+	}
+	if name == "models" {
+		return a.modelsCommand(c)
 	}
 	if name == "status" {
 		return a.statusReport(c)
@@ -524,6 +443,7 @@ parsedVersion:
 	if e != nil {
 		return a.fail(2, e.Error())
 	}
+	conf.StopAt = stopAt(c)
 	logged := false
 	defer func() {
 		if !logged {
@@ -547,6 +467,9 @@ parsedVersion:
 		r := p.Status(background, conf.Registry.Spec(pick))
 		if r.LoginOK == nil || !*r.LoginOK || !s.Eligible(pick, now) {
 			return a.fail(3, "pinned account signed out, unknown login or in cooldown")
+		}
+		if msg := a.stopAtPinned(c, conf, pick); msg != "" {
+			return a.fail(3, msg)
 		}
 		candidates = append(candidates, picker.Candidate{Account: pick.ID(), Login: r.LoginOK, Chosen: true})
 		family, source, why, reason = pick.Tool, "rules", "explicit account pin", "pinned account; usage selection bypassed"
@@ -618,10 +541,11 @@ parsedVersion:
 			}
 		}
 		rows := a.selectionUsage(background, c, conf, needed, s, statePath, now)
-		pick, reason, candidates = picker.Pick(conf.Registry, familyOrder, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
+		pick, reason, candidates = picker.Pick(conf.Registry, familyOrder, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
 		if !pick.Valid() {
-			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+codexNote(conf, statuses, s, now))
+			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+stopAtNote(conf, candidates, familyOrder)+codexNote(conf, statuses, s, now))
 		}
+		a.reportStopAt(conf, candidates, familyOrder, pick)
 		if source == "jev" && pick.Tool != raw.Family {
 			source = "rules"
 			why = "rules: fallback from " + raw.Family + " (no eligible capacity)"
@@ -646,6 +570,9 @@ parsedVersion:
 		d.Label = &decision.Label{Family: family, Account: pick.ID()}
 	}
 	if c.DryRun {
+		if err := a.checkModel(c, conf, conf.Registry.Spec(pick), provider.TaskArgs(pick, c.Run.Task)); err != nil {
+			return a.fail(2, err.Error())
+		}
 		if id := a.logDecision(c, conf, d); id != "" {
 			result["id"] = id
 		}
@@ -697,7 +624,7 @@ parsedVersion:
 	}
 	run, err := a.launchAndLog(c, conf, d, conf.Registry.Spec(pick), provider.TaskArgs(pick, c.Run.Task), false)
 	if err != nil {
-		return a.fail(1, err.Error())
+		return a.fail(launchCode(err), err.Error())
 	}
 	return run.code
 }

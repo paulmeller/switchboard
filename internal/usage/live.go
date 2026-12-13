@@ -26,6 +26,9 @@ const (
 	GrokBilling
 	AgyUsage
 	ClaudeUsage
+	CodexModels
+	GrokModels
+	AgyModels
 )
 
 type Runner interface {
@@ -40,11 +43,13 @@ func (c Commands) Read(ctx context.Context, op Operation, env []string) ([]byte,
 	var name string
 	var args []string
 	switch op {
-	case CodexLimits:
+	case CodexLimits, CodexModels:
 		name, args = "codex", []string{"-s", "read-only", "app-server"}
 	case ClaudeLogin:
 		name, args = "claude", []string{"auth", "status", "--json"}
-	case GrokBilling:
+	case AgyModels:
+		name, args = "agy", []string{"models"}
+	case GrokBilling, GrokModels:
 		// --no-leader: never connect to, or start, Grok's background service.
 		name, args = "grok", []string{"agent", "--no-leader", "stdio"}
 	case AgyUsage:
@@ -56,7 +61,7 @@ func (c Commands) Read(ctx context.Context, op Operation, env []string) ([]byte,
 	default:
 		return nil, errors.New("unsupported operation")
 	}
-	if op == GrokBilling {
+	if op == GrokBilling || op == GrokModels {
 		path, err := provider.LookTool(name, c.Home, env)
 		if err != nil {
 			return nil, err
@@ -67,14 +72,14 @@ func (c Commands) Read(ctx context.Context, op Operation, env []string) ([]byte,
 	cmd.Env = env
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 100 * time.Millisecond
-	if op == GrokBilling {
+	if op == GrokBilling || op == GrokModels {
 		cmd.Env = append(append([]string{}, env...), "GROK_DISABLE_AUTOUPDATER=1")
 	}
-	if op == ClaudeUsage || op == GrokBilling {
+	if op == ClaudeUsage || op == GrokBilling || op == GrokModels {
 		// Never load a project's hooks or settings.
 		cmd.Dir = "/"
 	}
-	if op != CodexLimits && op != GrokBilling {
+	if op != CodexLimits && op != CodexModels && op != GrokBilling && op != GrokModels {
 		var out bounded
 		cmd.Stdout = &out
 		err := cmd.Run()
@@ -112,8 +117,13 @@ func (c Commands) Read(ctx context.Context, op Operation, env []string) ([]byte,
 		stop.Stop()
 	}()
 	rpc := rateRPC
-	if op == GrokBilling {
+	switch op {
+	case CodexModels:
+		rpc = modelsRPC
+	case GrokBilling:
 		rpc = billingRPC
+	case GrokModels:
+		rpc = initializeRPC
 	}
 	result, err := rpc(stdout, stdin)
 	if ctx.Err() != nil {
@@ -142,6 +152,15 @@ func (b *bounded) Write(p []byte) (int, error) {
 // (extension methods carry a "_" prefix on the wire). No session or prompt
 // exists. Notifications in between are discarded unread.
 func billingRPC(reader io.Reader, writer io.Writer) ([]byte, error) {
+	return grokRPC(reader, writer, "_x.ai/billing")
+}
+
+// initializeRPC returns the initialize result, which names Grok's models.
+func initializeRPC(reader io.Reader, writer io.Writer) ([]byte, error) {
+	return grokRPC(reader, writer, "")
+}
+
+func grokRPC(reader io.Reader, writer io.Writer, second string) ([]byte, error) {
 	enc := json.NewEncoder(writer)
 	send := func(id int, method string, params any) error {
 		return enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
@@ -165,11 +184,11 @@ func billingRPC(reader io.Reader, writer io.Writer) ([]byte, error) {
 		if len(msg.Error) > 0 && string(msg.Error) != "null" || len(msg.Result) == 0 || string(msg.Result) == "null" {
 			return nil, errors.New("RPC operation failed")
 		}
-		if want == 2 {
+		if want == 2 || second == "" {
 			return msg.Result, nil
 		}
 		want = 2
-		if err := send(2, "_x.ai/billing", map[string]any{}); err != nil {
+		if err := send(2, second, map[string]any{}); err != nil {
 			return nil, err
 		}
 	}
@@ -182,6 +201,16 @@ const maxBillingBytes = 4 << 20
 
 // rateRPC writes exactly three protocol messages. No thread, turn or prompt exists.
 func rateRPC(reader io.Reader, writer io.Writer) ([]byte, error) {
+	return codexRPC(reader, writer, "account/rateLimits/read", nil)
+}
+
+// modelsRPC lists models the same way, hidden ones included so that they are
+// never mistaken for unsupported.
+func modelsRPC(reader io.Reader, writer io.Writer) ([]byte, error) {
+	return codexRPC(reader, writer, "model/list", map[string]any{"includeHidden": true, "limit": 200})
+}
+
+func codexRPC(reader io.Reader, writer io.Writer, method string, params any) ([]byte, error) {
 	enc := json.NewEncoder(writer)
 	if err := enc.Encode(map[string]any{"id": 1, "method": "initialize", "params": map[string]any{"clientInfo": map[string]string{"name": "switchboard", "version": "0.1.0"}}}); err != nil {
 		return nil, err
@@ -215,7 +244,7 @@ func rateRPC(reader io.Reader, writer io.Writer) ([]byte, error) {
 			if err := enc.Encode(map[string]any{"method": "initialized"}); err != nil {
 				return nil, err
 			}
-			if err := enc.Encode(map[string]any{"id": 2, "method": "account/rateLimits/read", "params": nil}); err != nil {
+			if err := enc.Encode(map[string]any{"id": 2, "method": method, "params": params}); err != nil {
 				return nil, err
 			}
 			// Only the next response for id 2 is accepted; duplicate initialization fails.

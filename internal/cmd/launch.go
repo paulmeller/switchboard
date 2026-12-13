@@ -55,6 +55,7 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 	}
 	// Environment and TOML pins apply only to task routing.
 	conf.Pin = pin
+	conf.StopAt = stopAt(c)
 	statePath := state.Path(a.Home, a.value("XDG_STATE_HOME"))
 	var s state.State
 	if pin == "" {
@@ -74,6 +75,9 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 	reason := "pinned account; usage selection bypassed"
 	if pin != "" {
 		pick, _ = reg.Parse(pin)
+		if msg := a.stopAtPinned(c, conf, pick); msg != "" {
+			return a.fail(3, msg)
+		}
 	} else {
 		ctx, now := context.Background(), time.Now()
 		statuses := []provider.Status{}
@@ -84,10 +88,12 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 			}
 		}
 		rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
-		pick, reason, _ = picker.Pick(reg, []string{family}, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
+		var candidates []picker.Candidate
+		pick, reason, candidates = picker.Pick(reg, []string{family}, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
 		if !pick.Valid() {
-			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+codexNote(conf, statuses, s, now))
+			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+stopAtNote(conf, candidates, []string{family})+codexNote(conf, statuses, s, now))
 		}
+		a.reportStopAt(conf, candidates, []string{family}, pick)
 	}
 	d := decision.Decision{Record: decision.Record{Family: family, Account: pick.ID()}, ExplicitFamily: true, Source: "rules", Reason: reason}
 	if pin != "" {
@@ -96,6 +102,9 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 	logged = true
 	result := map[string]string{"tool": pick.Tool, "profile": pick.Profile, "reason": reason}
 	if c.DryRun {
+		if err := a.checkModel(c, conf, reg.Spec(pick), argv); err != nil {
+			return a.fail(2, err.Error())
+		}
 		if id := a.logDecision(c, conf, d); id != "" {
 			result["id"] = id
 		}
@@ -112,7 +121,7 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		}
 		run, err := a.launchAndLog(c, conf, d, reg.Spec(pick), argv, false)
 		if err != nil {
-			return a.fail(1, err.Error())
+			return a.fail(launchCode(err), err.Error())
 		}
 		if run.limit == nil || run.code == 0 || run.code >= 128 {
 			return run.code
@@ -205,9 +214,17 @@ func (a *App) liveUsage(c CLI, conf config.Config) usage.Sources {
 }
 
 func (a *App) launchAndLog(c CLI, conf config.Config, d decision.Decision, spec provider.Spec, args []string, headless bool) (runResult, error) {
+	if err := a.checkModel(c, conf, spec, args); err != nil {
+		d.Reason = err.Error() + "; " + d.Reason
+		code := 2
+		d.ExitCode = &code
+		a.logDecision(c, conf, d)
+		return runResult{code: code}, err
+	}
 	if !informational(args) {
 		args = withDefaultArgs(spec, args)
 	}
+	record := a.startTag(c, conf, spec, args)
 	return a.launchWatched(conf, spec, args, headless, func(code int, duration time.Duration, err error) {
 		elapsed := duration.Milliseconds()
 		if err != nil {
@@ -216,5 +233,6 @@ func (a *App) launchAndLog(c CLI, conf config.Config, d decision.Decision, spec 
 		}
 		d.ExitCode, d.DurationMS = &code, &elapsed
 		a.logDecision(c, conf, d)
+		record(code)
 	})
 }

@@ -67,6 +67,8 @@ type Spec struct {
 	// TokenEnv names an environment variable supplying a Claude OAuth token.
 	TokenEnv    string
 	DefaultArgs []string
+	// Models, when set, is the account's whole model list.
+	Models []string
 }
 
 // DefaultAgy is the implicit Antigravity account when none is configured.

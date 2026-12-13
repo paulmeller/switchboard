@@ -54,7 +54,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		tried[pick.ID()] = true
 		run, err := app.launchAndLog(c, conf, d, conf.Registry.Spec(pick), provider.HeadlessArgs(pick, prompt), true)
 		if err != nil {
-			return a.fail(1, err.Error())
+			return a.fail(launchCode(err), err.Error())
 		}
 		if a.report != nil {
 			a.report.Account, a.report.Limit = pick.ID(), ""
@@ -162,7 +162,7 @@ func (a *App) nextAccount(ctx context.Context, c CLI, conf config.Config, famili
 		rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
 		// The Codex primary rule covers handoff targets too. Separately, the
 		// families passed in omit Codex once this job has hit a Codex limit.
-		pick, _, _ := picker.Pick(conf.Registry, []string{family}, statuses, s, rows, conf.UsageExhaustedPct, conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
+		pick, _, _ := picker.Pick(conf.Registry, []string{family}, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
 		if pick.Valid() {
 			return pick, false, nil
 		}

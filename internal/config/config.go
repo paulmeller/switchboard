@@ -13,6 +13,7 @@ import (
 
 	"switchboard/internal/provider"
 	"switchboard/internal/state"
+	"switchboard/internal/usage"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -137,6 +138,17 @@ type Config struct {
 	// Registry is derived from ToolAccounts: built-in Claude/Codex accounts,
 	// then configured Antigravity accounts or the implicit agy/personal.
 	Registry provider.Registry `toml:"-"`
+	// StopAt is the --stop-at threshold of this invocation, never from TOML.
+	StopAt *float64 `toml:"-"`
+}
+
+// Cap is the usage percentage at which automatic selection drops an account:
+// --stop-at when given, else usage_exhausted_pct.
+func (c Config) Cap() float64 {
+	if c.StopAt != nil {
+		return *c.StopAt
+	}
+	return c.UsageExhaustedPct
 }
 
 // ToolAccount declares a launch account or overlays a built-in Claude/Codex account.
@@ -149,6 +161,8 @@ type ToolAccount struct {
 	ConfigDir   string   `toml:"config_dir"`
 	TokenEnv    string   `toml:"token_env"`
 	DefaultArgs []string `toml:"default_args"`
+	// Models replaces the discovered or maintained model list of the account.
+	Models []string `toml:"models"`
 }
 
 var (
@@ -176,6 +190,14 @@ func Registry(accounts []ToolAccount) (provider.Registry, error) {
 		for _, arg := range t.DefaultArgs {
 			if len(arg) == 0 || len(arg) > 256 || strings.ContainsAny(arg, "\x00\r\n") {
 				return nil, errors.New("invalid tool_accounts default_args entry")
+			}
+		}
+		if len(t.Models) > 64 {
+			return nil, errors.New("tool_accounts models allows at most 64 entries")
+		}
+		for _, model := range t.Models {
+			if !usage.ValidModelID(model) {
+				return nil, errors.New("invalid tool_accounts models entry")
 			}
 		}
 		label := strings.TrimSpace(t.Label)
@@ -224,7 +246,7 @@ func Registry(accounts []ToolAccount) (provider.Registry, error) {
 		if t.QuotaPool != "" && !poolID.MatchString(t.QuotaPool) {
 			return nil, errors.New("tool_accounts " + a.ID() + " quota_pool must be a simple id")
 		}
-		specs = append(specs, provider.Spec{Account: a, Label: label, Plan: plan, Home: t.Home, QuotaPool: t.QuotaPool, ConfigDir: t.ConfigDir, TokenEnv: t.TokenEnv, DefaultArgs: t.DefaultArgs})
+		specs = append(specs, provider.Spec{Account: a, Label: label, Plan: plan, Home: t.Home, QuotaPool: t.QuotaPool, ConfigDir: t.ConfigDir, TokenEnv: t.TokenEnv, DefaultArgs: t.DefaultArgs, Models: t.Models})
 	}
 	// Defaults-only built-in entries overlay the ordinary built-in registry.
 	for _, tool := range []string{"claude", "codex"} {
