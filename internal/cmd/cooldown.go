@@ -124,7 +124,7 @@ func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hi
 		if ok {
 			// With a printed usage limit, a nearly full window explains it too.
 			threshold := 100.0
-			if found && kind == limits.UsageLimit {
+			if found && kind != limits.RateLimit {
 				threshold = conf.UsageExhaustedPct
 			}
 			reset, full = blockingReset(row, threshold, time.Now())
@@ -134,11 +134,18 @@ func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hi
 			return nil
 		case !found:
 			kind = limits.UsageLimit
+			if row.BlockedReason != nil && *row.BlockedReason == usage.BlockedCredits {
+				kind = limits.OutOfCredits
+			}
 		}
 		if !reset.IsZero() {
 			until, source = reset, state.SourceUsage
 		} else {
-			d, _ := time.ParseDuration(conf.Cooldown.Default) // validated by config.Load
+			fallback := conf.Cooldown.Default
+			if kind == limits.OutOfCredits {
+				fallback = conf.Cooldown.OutOfCredits
+			}
+			d, _ := time.ParseDuration(fallback) // validated by config.Load
 			until, source = time.Now().Add(d), state.SourceDefault
 		}
 	}
@@ -170,20 +177,24 @@ func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hi
 		return limit
 	}
 	if set {
-		what := "its usage limit"
-		if kind == limits.RateLimit {
-			what = "a rate limit"
+		what := "hit its usage limit"
+		switch kind {
+		case limits.RateLimit:
+			what = "hit a rate limit"
+		case limits.OutOfCredits:
+			what = "is out of credits"
 		}
-		a.diagnostic(fmt.Sprintf("%s hit %s; cooldown until %s (from %s)", id, what, sydneyClock(until, now), source))
+		a.diagnostic(fmt.Sprintf("%s %s; cooldown until %s (from %s)", id, what, sydneyClock(until, now), source))
 	}
 	return limit
 }
 
-// blockingReset reports whether a known window is at or over threshold, and the
-// latest future reset among those windows (zero if none is known).
+// blockingReset reports whether a known window is at or over threshold (or the
+// source says the account is blocked), and the latest future reset among those
+// windows (zero if none is known).
 func blockingReset(row usage.Row, threshold float64, now time.Time) (time.Time, bool) {
 	var latest time.Time
-	full := false
+	full := row.BlockedReason != nil
 	for _, w := range []struct {
 		used  *float64
 		reset *string
@@ -210,10 +221,6 @@ func blockingReset(row usage.Row, threshold float64, now time.Time) (time.Time, 
 // only if it already shows a fully used window; anything else may predate the
 // run, so the source is read again within the usual per-row timeout.
 func (a *App) accountUsage(conf config.Config, spec provider.Spec, start time.Time) (usage.Row, bool) {
-	// Grok has no verified quota schema, so there is nothing to read.
-	if spec.Tool == "grok" {
-		return usage.Row{}, false
-	}
 	now := time.Now()
 	ttl, _ := time.ParseDuration(conf.UsageCacheTTL)
 	cachePath := filepath.Join(filepath.Dir(state.Path(a.Home, a.value("XDG_STATE_HOME"))), "usage-cache.json")
@@ -268,30 +275,39 @@ func (a *App) withCooldowns(rows []provider.Status) ([]statusRow, []string) {
 		_, _ = io.WriteString(a.Err, "sb: "+err.Error()+"; cooldowns not shown\n")
 	}
 	reasons := state.LoadReasons(path)
-	loc, err := time.LoadLocation("Australia/Sydney")
-	if err != nil {
-		loc = time.UTC
-	}
 	now := time.Now()
 	out, columns := []statusRow{}, []string{}
 	for _, r := range rows {
-		row, column := statusRow{Status: r}, "-"
+		row := statusRow{Status: r}
 		if until := s[r.ID()]; until.After(now) {
-			at := until.In(loc).Format(time.RFC3339)
+			at := sydneyRFC3339(until)
 			row.CooldownUntil = &at
-			column = "cooldown until " + sydneyClock(until, now)
 			if why, ok := reasons.For(r.ID(), until); ok {
 				row.CooldownKind, row.CooldownSource, row.CooldownSetBy = &why.Kind, &why.Source, &why.SetBy
-				if why.SetBy == state.SetByManual {
-					column += " (manual)"
-				} else {
-					column += fmt.Sprintf(" (auto: %s, from %s)", why.Kind, why.Source)
-				}
 			}
 		}
-		out, columns = append(out, row), append(columns, column)
+		out, columns = append(out, row), append(columns, a.cooldownColumn(row, now))
 	}
 	return out, columns
+}
+
+func (a *App) cooldownColumn(row statusRow, now time.Time) string {
+	if row.CooldownUntil == nil {
+		return "-"
+	}
+	until, err := time.Parse(time.RFC3339, *row.CooldownUntil)
+	if err != nil {
+		return "-"
+	}
+	column := "cooldown until " + sydneyClock(until, now)
+	switch {
+	case row.CooldownSetBy == nil:
+	case *row.CooldownSetBy == state.SetByManual:
+		column += " (manual)"
+	default:
+		column += fmt.Sprintf(" (auto: %s, from %s)", *row.CooldownKind, *row.CooldownSource)
+	}
+	return column
 }
 
 // cooldownCommand reports or clears a local cooldown by hand.

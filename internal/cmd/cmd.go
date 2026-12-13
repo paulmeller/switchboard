@@ -254,8 +254,8 @@ parsedVersion:
 	if name == "schema" {
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
-			"burn": "binding-window percentage points per hour over the current cycle, with at least five minutes of samples in the last hour; stop is null if after reset", "entry_keys": map[string]string{"burn_pct_per_hour": "number|null", "burn_window": "weekly|five_hour|null", "reaches_stop_at": "RFC3339 Australia/Sydney|null", "tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok usage; unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
-		}, "cooldown_contract": cooldownContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
+			"burn": "binding-window percentage points per hour over the current cycle, with at least five minutes of samples in the last hour; stop is null if after reset", "entry_keys": map[string]string{"burn_pct_per_hour": "number|null", "burn_window": "weekly|five_hour|null", "reaches_stop_at": "RFC3339 Australia/Sydney|null", "tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "blocked_reason": "out_of_credits|usage_limit|rate_limit|null; the source's own account state", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok agent stdio x.ai/billing (cached claude_usage_cache_ttl); unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
+		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "acp" {
 		if c.DryRun {
@@ -323,7 +323,9 @@ parsedVersion:
 		for i := range r.Accounts {
 			v := &r.Accounts[i]
 			status := "available"
-			if (v.WeeklyUsedPct != nil && *v.WeeklyUsedPct >= conf.UsageExhaustedPct) || (v.FiveHourUsedPct != nil && *v.FiveHourUsedPct >= conf.UsageExhaustedPct) {
+			if v.BlockedReason != nil && *v.BlockedReason == usage.BlockedCredits {
+				status = "out of credits"
+			} else if v.BlockedReason != nil || (v.WeeklyUsedPct != nil && *v.WeeklyUsedPct >= conf.UsageExhaustedPct) || (v.FiveHourUsedPct != nil && *v.FiveHourUsedPct >= conf.UsageExhaustedPct) {
 				status = "exhausted"
 			}
 			if until := cooldowns[v.Tool+"/"+v.Profile]; until.After(now) {
@@ -333,7 +335,7 @@ parsedVersion:
 			}
 			humanStatus := status
 			note, lastRead := "-", "-"
-			if v.Error != nil && !v.Stale && v.CooldownUntil == nil && status != "exhausted" {
+			if v.Error != nil && !v.Stale && v.CooldownUntil == nil && status == "available" {
 				humanStatus = "unavailable"
 				note = *v.Error
 			}
@@ -342,7 +344,7 @@ parsedVersion:
 					lastRead = sydneyClock(at, now)
 				}
 			}
-			if v.Error != nil && !v.Stale && v.CooldownUntil == nil && status != "exhausted" {
+			if v.Error != nil && !v.Stale && v.CooldownUntil == nil && status == "available" {
 				status = *v.Error
 			}
 			if v.Stale {
@@ -394,43 +396,7 @@ parsedVersion:
 		return code
 	}
 	if name == "status" {
-		reg, err := a.registry(c)
-		if err != nil {
-			return a.fail(2, err.Error())
-		}
-		rows, cooldowns := a.withCooldowns(a.statuses(background, reg))
-		lines := []string{}
-		table := [][]string{{"Tool", "Account", "Login", "Cooldown", "Domain", "Note"}}
-		code := 0
-		for i, r := range rows {
-			s := "unknown"
-			if r.LoginOK != nil {
-				s = "signed-out"
-				if *r.LoginOK {
-					s = "signed-in"
-				}
-			}
-			if r.Error != nil {
-				code = 1
-			}
-			diagnostic := "-"
-			if r.Error != nil {
-				diagnostic = *r.Error
-			}
-			domain := "-"
-			if r.EmailDomain != nil {
-				domain = *r.EmailDomain
-			}
-			table = append(table, []string{r.Tool, r.Profile, s, strings.TrimPrefix(cooldowns[i], "cooldown "), domain, diagnostic})
-			lines = append(lines, r.Tool+"\t"+r.Profile+"\t"+s+"\t"+diagnostic+"\t"+cooldowns[i]+"\tdomain="+domainText(r.EmailDomain))
-		}
-		if !c.JSON && !c.Plain {
-			lines = alignedTable(table)
-		}
-		if e := a.emit(c, map[string]any{"accounts": rows, "notice": "Login status does not imply usable credits."}, lines); e != 0 {
-			return e
-		}
-		return code
+		return a.statusReport(c)
 	}
 	if name == "doctor" {
 		conf, err := a.loadConfig(c)
@@ -873,12 +839,13 @@ func schemaNode(n *kong.Node) map[string]any {
 func cooldownContract() map[string]any {
 	return map[string]any{
 		"automatic":        "after a launch hits a rate or usage limit ([cooldown] auto, default true); never on --dry-run; sb keeps the child's exit status",
-		"until_precedence": []string{"reset printed by the CLI (captured runs only)", "reset of the account's fully used usage window", "[cooldown] default (1h)"},
+		"until_precedence": []string{"reset printed by the CLI (captured runs only)", "reset of the account's fully used usage window", "[cooldown] default (1h), or out_of_credits (6h) for a billing stop"},
 		"limit":            "at most 720h; automatic cooldowns never shorten an existing one",
 		"state":            "cooldowns.json (account to RFC3339) plus cooldown-meta.json (until, kind, source, set_by); no CLI output",
-		"status_fields":    map[string]string{"cooldown_until": "RFC3339 Australia/Sydney|null", "cooldown_kind": "rate_limit|usage_limit|manual|null", "cooldown_source": "<tool> output|live usage|default|manual|null", "cooldown_set_by": "auto|manual|null"},
-		"status_plain":     "tool, profile, login, diagnostic, cooldown (- when none), tab-separated",
+		"status_fields":    map[string]string{"cooldown_until": "RFC3339 Australia/Sydney|null", "cooldown_kind": "rate_limit|usage_limit|out_of_credits|manual|null", "cooldown_source": "<tool> output|live usage|default|manual|null", "cooldown_set_by": "auto|manual|null"},
+		"status_plain":     "tool, profile, login, diagnostic, cooldown (- when none), domain=, health=, tab-separated",
 		"clear":            "sb cooldown <account> --clear; JSON account, cleared, dry_run",
+		"kinds":            "rate_limit|usage_limit|out_of_credits|manual; out_of_credits uses [cooldown] out_of_credits (6h) when no reset is known",
 	}
 }
 

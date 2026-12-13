@@ -38,6 +38,9 @@ var (
 	// `API Error: 429 {"type":"error","error":{"type":"rate_limit_error",...`:
 	// https://github.com/anthropics/claude-code/issues/2087
 	claude429 = regexp.MustCompile(`^API Error: (?:Request rejected \(429\)|429 .*"rate_limit_error")`)
+	// Billing stops. The messages are strings in the Claude Code 2.1.346 binary;
+	// "Credit balance is too low" is also in https://code.claude.com/docs/en/errors.
+	claudeCredits = regexp.MustCompile(`^(?:(?:Error|API Error): )?(?:Credit balance is too low|You['’]re out of (?:extra usage|usage credits))(?:[.\s·∙•|]|$)(.*)$`)
 )
 
 func claudeText(line string, now time.Time) match {
@@ -45,6 +48,9 @@ func claudeText(line string, now time.Time) match {
 		if m := re.FindStringSubmatch(line); m != nil {
 			return match{kind: UsageLimit, reset: parseReset(m[1], now)}
 		}
+	}
+	if m := claudeCredits.FindStringSubmatch(line); m != nil {
+		return match{kind: OutOfCredits, reset: parseReset(m[1], now)}
 	}
 	if claude429.MatchString(line) {
 		return match{kind: RateLimit}
@@ -118,7 +124,7 @@ func codexMessage(msg string, now time.Time) match {
 		return match{kind: UsageLimit, reset: parseReset(m[1], now)}
 	}
 	if codexSpend.MatchString(msg) {
-		return match{kind: UsageLimit}
+		return match{kind: OutOfCredits}
 	}
 	if codexRetry.MatchString(msg) {
 		return match{kind: RateLimit}

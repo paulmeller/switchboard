@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 
 	"switchboard/internal/config"
 	"switchboard/internal/decision"
+	"switchboard/internal/limits"
 	"switchboard/internal/picker"
 	"switchboard/internal/provider"
 	"switchboard/internal/state"
@@ -112,20 +114,58 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		if err != nil {
 			return a.fail(1, err.Error())
 		}
-		if a.terminal() || run.limit == nil || run.code == 0 || run.code >= 128 || len(run.stdout) != 0 || pin != "" || !conf.Handoff.Enabled || n >= conf.Handoff.MaxHandoffs {
+		if run.limit == nil || run.code == 0 || run.code >= 128 {
+			return run.code
+		}
+		if pin != "" {
+			fmt.Fprintf(a.Err, "sb: %s is pinned; not failing over (run without the pin to use another account)\n", pick.ID())
+			return run.code
+		}
+		if !conf.Handoff.Enabled || n >= conf.Handoff.MaxHandoffs {
 			return run.code
 		}
 		if family == "codex" && !conf.Handoff.CodexAccountHop {
+			fmt.Fprintln(a.Err, "sb: not failing over to another Codex account: [handoff] codex_account_hop is off")
+			return run.code
+		}
+		// A terminal session is never restarted behind the user's back, and a run
+		// that already printed results is not repeated.
+		if a.terminal() {
+			fmt.Fprintf(a.Err, "sb: interactive session not restarted; the next unpinned sb %s skips %s\n", family, pick.ID())
+			return run.code
+		}
+		if !onlyLimitText(pick.Tool, run.stdout) {
+			fmt.Fprintln(a.Err, "sb: not retrying: the run already wrote output")
 			return run.code
 		}
 		next, _, err := a.nextAccount(context.Background(), c, conf, []string{family}, tried)
 		if err != nil || !next.Valid() {
+			fmt.Fprintf(a.Err, "sb: no eligible %s account to fail over to\n", family)
 			return run.code
 		}
 		fmt.Fprintf(a.Err, "sb: handoff %d/%d %s -> %s (%s)\n", n+1, conf.Handoff.MaxHandoffs, pick.ID(), next.ID(), run.limit.kind)
 		pick = next
 		d = decision.Decision{Record: decision.Record{Family: family, Account: pick.ID()}, ExplicitFamily: true, Source: "rules", Reason: "retry after limit"}
 	}
+}
+
+// onlyLimitText reports whether stdout holds nothing but the tool's plain-text
+// limit message (claude -p prints it there), so retrying loses and duplicates
+// no result. JSON output is never retried: a second document would break readers.
+func onlyLimitText(tool string, stdout []byte) bool {
+	for _, line := range bytes.Split(stdout, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		if line[0] == '{' {
+			return false
+		}
+		if _, ok := limits.Detect(tool, line, 1, time.Now()); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // codexNote explains an exit 3 that happened although a Codex account is signed

@@ -128,11 +128,12 @@ for an executable `grok` (or `grok.exe`) in `$GROK_HOME/bin`, then in
 `.grok/bin` under the account's `home`, then under your home (normally
 `~/.grok/bin/grok`). Status, doctor, launches and usage all follow this order. Other tools must be on `PATH`.
 
-**Grok usage:** the `grok` usage row runs `grok usage --json`. On Grok's shell
-route the installed CLI can't report plan usage headlessly (that needs Grok's
-background service, the daemon route), so the row says so and its quota fields
-are null. Unknown usage is never treated as exhausted. `sb` does not start the
-service or read Grok's usage any other way.
+**Grok usage:** `sb` asks the Grok CLI itself, through `grok agent --no-leader
+stdio` and the billing request behind Grok's own `/usage`. No prompt is sent and
+no background service is needed or started. The weekly allowance fills
+`weekly_used_pct` and `weekly_resets_at`, cached like Claude usage. That request
+is an extension of the CLI rather than a documented contract, so a Grok release
+can break it; the row then shows an error and null quota, never a guess.
 
 ```toml
 [[tool_accounts]]
@@ -300,6 +301,21 @@ apart; mutating calls are never retried.
 6. **Handoff:** a headless job that hits a limit continues on the next account
    (see [Mid-task handoff](#mid-task-handoff)).
 
+### Account health
+
+`sb status` shows whether each account can run now, not only whether it is
+signed in: `ok`, `cooldown (reason) until ...`, `out of credits`, `signed out`
+or `unknown`. `ok` needs a quota reading
+below `usage_exhausted_pct` (default 95) on every known window. JSON adds `health`,
+`health_reason` and `health_until`; plain rows end `health=<value>`. Codex's own
+account state (credits depleted, spend cap, usage not allowed) marks an account
+out of credits even when its percentages look fine.
+
+Launches without a terminal that hit a limit retry on the next account of the
+same family, unless you pinned one (`--account` or `sb codex work`); Codex accounts
+stand in for each other only with `codex_account_hop = true`. Interactive
+sessions are never restarted; the next launch skips the limited account.
+
 ### Reading `sb usage`
 
 - Default `sb usage` and `sb status` output is a human table. Agents and scripts
@@ -310,15 +326,15 @@ apart; mutating calls are never retried.
   Status is available, exhausted, cooldown or unavailable. Stale last-good values
   retain their status and show their read time; cooldown takes precedence over
   exhaustion, stale readings and source errors.
-- Status columns are Tool, Account, Login, Cooldown, Domain and Note. Login does
-  not imply usable credits.
+- Status columns are Tool, Account, Health, Login, Cooldown, Domain and Note.
+  Login does not imply usable credits.
 - Plain usage rows retain `weekly=used:<pct>`, `five_hour=used:<pct>` and
   `domain=<domain>` labels (`null` when unknown), followed by `burn=` and
   `stop=`, or `five_hour=none (Ultra)`.
   Plain status rows include the diagnostic, cooldown and `domain=` labels.
 - Exhausted accounts are excluded from automatic selection; pins still work.
 - Each launch prints `sb: using <account>` on stderr.
-- A headless run that fails on a limit before any stdout sets a cooldown and retries the original prompt on the next eligible account. Pins never hop, and `codex_account_hop=false` still blocks other Codex accounts.
+- A headless run that fails on a limit before any stdout sets a cooldown and retries the original prompt on the next eligible account. Pins never hop, and other Codex accounts are not used unless `codex_account_hop = true`.
 
 - Burn/h and plain `burn=` show percentage points per hour for the binding window
   and Stop at and plain `stop=` show Sydney time at the configured exhaustion threshold.
@@ -369,7 +385,7 @@ sources as `sb usage`) and cools it down only if a weekly or five-hour window is
 - `claude` needs a live `/usage` directory (`config_dir`, or
   `~/.local/share/claude-usage/{work,personal}`) or a statusline snapshot.
 - `agy` checks the primary (Gemini) windows only.
-- `grok` has **no** usage source, so interactive Grok limits are not detected.
+- `grok` checks its weekly allowance.
 - A short-lived per-minute rate limit is not visible this way.
 
 **Until when:** the reset the CLI printed; else the reset of the fully used usage
@@ -384,6 +400,7 @@ using another model.
 [cooldown]
 auto = true       # false: never set cooldowns automatically
 default = "1h"    # used when no reset time is known
+out_of_credits = "6h"  # same, for credit or spend-cap stops
 ```
 
 ```sh

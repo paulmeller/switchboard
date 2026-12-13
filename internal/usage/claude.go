@@ -144,6 +144,11 @@ func parseClaudeQuota(result string, now time.Time) (claudeQuota, error) {
 
 // parseClaudeReset returns a Sydney RFC3339 time, or nil if not fully understood.
 func parseClaudeReset(text string, now time.Time) *string {
+	// Newer CLIs put other segments first ("· day 5 of 7 · resets ..."), so
+	// start at the reset segment.
+	if i := strings.Index(strings.ToLower(text), "resets"); i >= 0 {
+		text = text[i:]
+	}
 	m := claudeReset.FindStringSubmatch(text)
 	if m == nil || m[7] == "Local" {
 		return nil

@@ -16,7 +16,7 @@ Launchers default to `work` when no profile is given, consume `work`/`personal` 
 
 ## Status and diagnostics
 Default usage and status text uses aligned human tables; scripts use stable `--json` fields or `--plain` tab-separated labelled rows. Table spacing and wording may change. Usage columns are Tool, Account, Used this week, Used 5h, Status, Last read, Burn/h, Stop at, Domain and Note. Plain usage rows append `burn=` and `stop=` after `domain=`.
-`sb status [--json|--plain]` (see Automatic cooldowns for its cooldown fields): the four Claude/Codex launch accounts plus every configured (or implicit) Antigravity account, login state from genuine `claude auth status --json` and `codex login status`, using each mapped environment. Antigravity status runs no subprocess: `agy` must be on PATH and login is the existence (stat only, never opened) of `<account HOME>/.gemini/antigravity-cli/antigravity-oauth-token`; a present marker can still be an expired sign-in. Bounded timeouts. Never run inference to discover login, and never relay raw command output/errors. Logged-in is NOT a remaining-credit claim.
+`sb status [--json|--plain]` (see Automatic cooldowns for its cooldown fields and Account health and family failover for `health`): the four Claude/Codex launch accounts plus every configured (or implicit) Antigravity account, login state from genuine `claude auth status --json` and `codex login status`, using each mapped environment. Antigravity status runs no subprocess: `agy` must be on PATH and login is the existence (stat only, never opened) of `<account HOME>/.gemini/antigravity-cli/antigravity-oauth-token`; a present marker can still be an expired sign-in. Bounded timeouts. Never run inference to discover login, and never relay raw command output/errors. Logged-in is NOT a remaining-credit claim.
 `sb doctor`: binary PATH presence (claude, codex, agy; grok by the lookup above, for every Grok account), env/Keychain presence only, Codex dirs and Antigravity account HOME dirs, actionable fixes. No automatic installation, login, config writes, or secret printing.
 
 ## Automatic routing
@@ -81,22 +81,22 @@ https://docs.typesafe.ai/patterns/probability-routing and
 https://docs.typesafe.ai/patterns/confidence-routing.
 
 ## Strictly read-only usage reporting (same v0.1)
-`sb usage --json` prints ONE document:
+`sb usage --json` prints ONE document (rows also carry `blocked_reason`, see Account health and family failover):
 ```
 {"schema_version":1,"checked_at":"2026-11-11T21:34:00+11:00","accounts":[{"tool":"claude","profile":"work","account":null,"plan":"Ultra","login_ok":null,"weekly_used_pct":null,"weekly_resets_at":null,"five_hour_used_pct":null,"five_hour_resets_at":null,"extra":{},"source":null,"error":null,"checked_at":"2026-11-11T10:34:00Z"}]}
 ```
 Document-level `checked_at` is RFC3339 in Australia/Sydney with the actual offset (embed time/tzdata for portability). Each account row's `checked_at` is RFC3339 UTC for when that row was read or fetched (cache rows use the cache read/observed time; error rows use the attempt time). Entry keys always present; nullable unknowns, NEVER estimates. Percent numeric 0..100, reset strings only if explicitly known with timezone, other buckets in `extra`. `tool` is an extensible string (Chief appends tool grokbot); no closed tool enum for this JSON contract. README documents the stable versioned shape.
 Rows, 5 + N_agy (6 with the implicit default): claude work Ultra; claude personal Ultra; codex work Team (~/.codex); codex personal Plus (~/.codex-personal); one agy row per configured Antigravity account in config order (`account` = configured label; `extra.quota_pool` = pool id when set), else agy personal (account "Antigravity"); grok CLI. There is no plain/implicit Claude row. Antigravity rows are account-keyed so routing can use them; the primary windows come from the "Gemini Models" pool (else the first pool with 5h/weekly windows) and every other pool/window (Claude/GPT etc.) is under `extra.pools`. Antigravity uses the built-in print-mode slash command `agy --output-format json --print /usage` (slash expansion, not a model prompt; `--disable-slash-commands` exists to turn it off) under each account's environment, with a 20-second per-row timeout. used_pct = (1 - remaining_fraction) * 100 clamped 0..100; failures, timeouts or no groups leave nulls with a fixed error. Antigravity plans stay null. Plans above are configured labels, not inferred quota values. Account identifier only if safely provided, otherwise null. One adapter per source and per-source timeout; all-source failure => nonzero, partial success => 0 with per-row errors. Return complete JSON even when every source fails.
-HARD SAFETY: no prompt/inference calls, no `codex exec`, no free text sent to a model (the only permitted `claude -p` is the built-in slash command `claude -p /usage --output-format json`, handled locally by the CLI like agy's `--print /usage`; never any other text, never `--bare`), no sign-in changes, no account-status execution. Read-only official status/usage commands only after verifying local help/semantics; no direct access to credential/token file contents, no unofficial authenticated HTTP APIs. Do not automate trust/login dialogs. Safe existing local usage snapshots may be read as cached (timestamp/freshness disclosed); do not expose session transcripts, secrets or prompts. Missing safe source => explicit nulls/error, not guessed values or a risky fallback. Usage reporting cannot call task executor, routing, or classifier; fake-backed tests must prove this, and no tests call live providers.
+HARD SAFETY: the Grok billing read (see Grok usage source) is the one permitted agent-protocol call to Grok. No prompt/inference calls, no `codex exec`, no free text sent to a model (the only permitted `claude -p` is the built-in slash command `claude -p /usage --output-format json`, handled locally by the CLI like agy's `--print /usage`; never any other text, never `--bare`), no sign-in changes, no account-status execution. Read-only official status/usage commands only after verifying local help/semantics; no direct access to credential/token file contents, no unofficial authenticated HTTP APIs. Do not automate trust/login dialogs. Safe existing local usage snapshots may be read as cached (timestamp/freshness disclosed); do not expose session transcripts, secrets or prompts. Missing safe source => explicit nulls/error, not guessed values or a risky fallback. Usage reporting cannot call task executor, routing, or classifier; fake-backed tests must prove this, and no tests call live providers.
 Read `/home/box/.local/bin/account-status` SOURCE ONLY as a map; NEVER RUN it. Its Codex check sends a model prompt and MUST NOT be copied. It maps Claude work/personal quota to interactive /usage under ~/.local/share/claude-usage/{work,personal}; AGY native --output-format json --print /usage and /credits (only if these are actual built-in commands, not prompts); Grok interactive /usage (do not send if unsupported, ambiguous or requires mutation). Plain Claude is login-only. The interactive-/usage mapping for Claude is superseded by the Claude usage source below. Prefer explicit nulls over unsafe probing. Codex may use an officially supported read-only status/rate-limit operation or existing local rate_limits records only, never a new turn. No signed-in browser driving, credentials inspection or private API shortcuts.
 
 ### Grok usage source
-Usage runs only `grok usage --json`, with the binary found as for launches. On the shell route (seen in Grok CLI 1.0.100) it exits 1 without reading the account, so a failed command gives the fixed row error that this Grok CLI can't report plan usage headlessly (`grok usage` needs Grok's background service, the daemon route). A missing binary and a timeout are reported as such. No output schema is verified, so a successful reply is also an error and quota stays null. sb never relays stderr, starts the service, scrapes, or calls private APIs. Unknown usage is not exhaustion, and metered Grok fallback stays opt-in (`allow_metered_fallback`).
+Usage runs only `grok agent --no-leader stdio`, with the binary found as for launches, working directory `/`, `GROK_DISABLE_AUTOUPDATER=1` and the account's environment. It writes exactly two JSON-RPC requests: `initialize`, then the CLI's `x.ai/billing` extension (`_x.ai/billing` on the wire), the read behind Grok's own `/usage`. There is no session, prompt or model call, `--no-leader` never connects to or starts Grok's background service, and the CLI does its own sign-in handling; sb never reads Grok's files or calls xAI itself. `x.ai/billing` is an extension of the official CLI, not a documented contract, so a release can change it. Only `config.creditUsagePercent` (capped at 100) and `config.currentPeriod` type and end are read; everything else in the reply, and all notifications, are discarded. A weekly period fills `weekly_used_pct`/`weekly_resets_at`; other periods report `extra.period_used_pct`/`extra.period_resets_at` and leave the windows null. `extra.period` names the period. Successful reads are cached per account (`grok-usage-cache-<profile>.json`, 0600, normalized values only) for `claude_usage_cache_ttl`. A missing binary, a failed read (including signed out) and a reply without a percentage are fixed row errors with null quota. Timeout 15s. Unknown usage is not exhaustion, and metered Grok fallback stays opt-in (`allow_metered_fallback`).
 
 ### Claude usage source
 For `claude/work`, `claude/personal` and every `claude/*` account with `config_dir`, usage runs exactly `claude -p /usage --output-format json` with the same environment mapping as the login read (`CLAUDE_CONFIG_DIR` set, token/API-key variables stripped), stderr discarded, bounded stdout and working directory `/` (print mode skips the trust prompt, so no project settings may load). A missing config directory is not created. `api.anthropic.com/api/oauth/usage` and other undocumented endpoints are not used. `sb statusline` with no resolvable named profile records nothing and exits 0. There is no `claude/plain`; other accounts without an isolated directory are login-only.
 
-The reply's `result` text is parsed line by line: `Current week (all models)` (required) is weekly; `Current session` is five-hour; `Current week (Fable)` becomes `extra.fable_weekly_used_pct`/`extra.fable_weekly_resets_at`; other weekly models go in `extra.weekly_by_model`. Resets use the IANA zone on the line, reported in Australia/Sydney; a missing year means the first occurrence no more than one day past, and a time without a date means today, or tomorrow once passed. With no session line, `extra.five_hour_window="none"` and `extra.five_hour_note="no 5-hour limit (Ultra)"`, five-hour fields stay null, plain output shows `five_hour=none (Ultra)` and the human table shows `none (Ultra)` and routing applies no five-hour constraint; with a parsed session line the marker is `limited`. `is_error`, a model turn, invalid JSON or no weekly line is a fixed error; raw text is never output or stored.
+The reply's `result` text is parsed line by line: `Current week (all models)` (required) is weekly; the reset is read from the line's `resets` segment, which may follow others (`· day 5 of 7 · resets …`); `Current session` is five-hour; `Current week (Fable)` becomes `extra.fable_weekly_used_pct`/`extra.fable_weekly_resets_at`; other weekly models go in `extra.weekly_by_model`. Resets use the IANA zone on the line, reported in Australia/Sydney; a missing year means the first occurrence no more than one day past, and a time without a date means today, or tomorrow once passed. With no session line, `extra.five_hour_window="none"` and `extra.five_hour_note="no 5-hour limit (Ultra)"`, five-hour fields stay null, plain output shows `five_hour=none (Ultra)` and the human table shows `none (Ultra)` and routing applies no five-hour constraint; with a parsed session line the marker is `limited`. `is_error`, a model turn, invalid JSON or no weekly line is a fixed error; raw text is never output or stored.
 
 Claude rows get 15 seconds in usage and routing (10 for `/usage`). On failure the row uses the statusline snapshot, else login-only status, with `error` naming the failure. Successful reads are cached per account in the state directory (atomic 0600, normalized values only) for `claude_usage_cache_ttl` (default "3m", nonnegative; zero disables). A cache hit spawns no process, is labelled in `source` and has `extra.cache_age_seconds`. Dry-run/classify never write it.
 
@@ -109,7 +109,8 @@ Later work only: sticky sessions, CC-Router-inspired quota controls. No proxy.
 
 When a launch hits a rate or usage limit, sb puts that account (only) on a local
 cooldown. `[cooldown]` TOML: `auto` (bool, default true) and `default` (positive
-duration up to 720h, default "1h"); unknown keys fail with exit 2. A cooldown
+duration up to 720h, default "1h") and `out_of_credits` (same range, default
+"6h", used instead of `default` for a billing stop); unknown keys fail with exit 2. A cooldown
 never changes a child's exit status. `--dry-run` never writes cooldown state.
 
 Captured launches are headless runs (`sb exec`, MCP `sb_exec`) and any launch
@@ -126,8 +127,7 @@ Terminal launches (stdout is a terminal) are never piped. After the child exits,
 sb reads that one account's read-only usage and cools it down only if a known
 primary window (weekly or five-hour) is 100% used. This applies to claude (needs
 a live /usage config directory or statusline snapshot), codex and agy (primary
-pool only). Grok has no verified quota source, so its terminal runs are not
-covered. A lone `--version`, `--help` or `-h` argument skips detection.
+pool only). Grok terminal runs are checked the same way. A lone `--version`, `--help` or `-h` argument skips detection.
 
 Until is the first of: (a) the future reset printed by the CLI; (b) the latest
 future reset among the account's 100% windows (for a printed usage limit, windows
@@ -138,13 +138,43 @@ reports a new cooldown, in Australia/Sydney time.
 
 `cooldowns.json` keeps its format (account id to time). The 0600 sidecar
 `cooldown-meta.json` holds per account only until, kind
-(rate_limit/usage_limit/manual), source (`<tool> output`, `live usage`,
+(rate_limit/usage_limit/out_of_credits/manual), source (`<tool> output`, `live usage`,
 `default`, `manual`) and set_by (auto/manual); an entry whose until differs from
 the state is ignored. Writes are atomic under a lock file. `sb status` JSON adds
 nullable cooldown_until (RFC3339 Australia/Sydney), cooldown_kind,
 cooldown_source and cooldown_set_by; plain/human rows add a fifth column (`-`
 when none). `sb cooldown <account> [--duration D]` records set_by=manual and
 replaces any cooldown; `--clear` removes it (not combinable with --duration).
+
+## Account health and family failover
+
+`sb status` probes logins and then reads quota, concurrently, for accounts that
+are signed in (the same read-only sources and caches as `sb usage`). Each row
+adds `health` (ok, cooldown, out_of_credits, signed_out, unknown),
+`health_reason` (rate_limit, usage_limit, manual, out_of_credits, cooldown or
+null) and `health_until` (RFC3339 Australia/Sydney or null). Order: signed out;
+an active local cooldown (out_of_credits when that is its kind); no quota
+reading (unknown); a source block or a window at or over `usage_exhausted_pct`
+(default 95; out_of_credits or cooldown, until the latest reset of such a window); otherwise ok. `ok` therefore means a
+reading showed room, never merely a login. Plain rows end `health=<value>`.
+
+Sources may report that an account cannot run although its windows have room.
+Codex `account/rateLimits/read` does so through `rateLimitReachedType`,
+`spendControlReached` and `ordinaryUsageAllowed`; purchased credits override the
+included-usage ones. Usage rows carry this as `blocked_reason` (out_of_credits,
+usage_limit, rate_limit or null), and selection treats a blocked account as
+exhausted.
+
+Billing messages (Codex out of credits, spend cap, quota exceeded, spend limit;
+Claude "Credit balance is too low" and "out of usage credits/extra usage") are
+kind out_of_credits. Unpinned `sb codex|claude|agy|grok` launches without a
+terminal then retry the same argv on the next eligible account of the same
+family when stdout is empty or holds only the CLI's plain-text limit message,
+at most `max_handoffs` times. A run with other or JSON output is not repeated, a
+terminal session is never restarted (the next launch skips the account), and a
+pinned run (`--account` or positional profile) records the cooldown, says it is
+pinned and keeps the child's exit status. Piped stdin goes to the first run
+only.
 
 ## Mid-task handoff
 

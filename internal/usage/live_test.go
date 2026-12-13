@@ -117,7 +117,7 @@ func TestSourceAllowlistAndIsolation(t *testing.T) {
 		t.Fatal("isolated config dirs")
 	}
 	(Grok{Runner: runner}).Read(context.Background(), "grok", "cli")
-	if !reflect.DeepEqual(calls, []Operation{ClaudeLogin, ClaudeLogin, GrokUsage}) {
+	if !reflect.DeepEqual(calls, []Operation{ClaudeLogin, ClaudeLogin, GrokBilling}) {
 		t.Fatal("unexpected operation")
 	}
 }
@@ -138,7 +138,16 @@ case "$*" in
  ;;
  'auth status --json') echo '{"loggedIn":true}';;
  '-p /usage --output-format json') [ "$PWD" = / ] || exit 8; echo '{}';;
- 'usage --json') echo '{}';;
+ 'agent --no-leader stdio')
+ [ "$PWD" = / ] && [ "$GROK_DISABLE_AUTOUPDATER" = 1 ] || exit 8
+ IFS= read -r init
+ echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+ echo '{"jsonrpc":"2.0","method":"_x.ai/models/update","params":{}}'
+ IFS= read -r billing
+ case "$billing" in *'"_x.ai/billing"'*) ;; *) exit 7;; esac
+ echo '{"jsonrpc":"2.0","id":2,"result":{"config":{}}}'
+ read -r done
+ ;;
  *) exit 9;;
 esac
 `
@@ -148,7 +157,7 @@ esac
 		}
 	}
 	t.Setenv("PATH", dir)
-	for _, op := range []Operation{CodexLimits, ClaudeLogin, ClaudeUsage, GrokUsage} {
+	for _, op := range []Operation{CodexLimits, ClaudeLogin, ClaudeUsage, GrokBilling} {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		_, err := (Commands{}).Read(ctx, op, []string{"PATH=" + dir})
 		cancel()

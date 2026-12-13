@@ -2,6 +2,7 @@
   "accounts": [
     {
       "account": null,
+      "blocked_reason": null,
       "burn_pct_per_hour": null,
       "burn_window": null,
       "checked_at": "\u003ctimestamp\u003e",
@@ -26,6 +27,7 @@
     },
     {
       "account": null,
+      "blocked_reason": null,
       "burn_pct_per_hour": null,
       "burn_window": null,
       "checked_at": "\u003ctimestamp\u003e",
@@ -48,6 +50,7 @@
     },
     {
       "account": null,
+      "blocked_reason": null,
       "burn_pct_per_hour": null,
       "burn_window": null,
       "checked_at": "\u003ctimestamp\u003e",
@@ -70,6 +73,7 @@
     },
     {
       "account": null,
+      "blocked_reason": null,
       "burn_pct_per_hour": null,
       "burn_window": null,
       "checked_at": "\u003ctimestamp\u003e",
@@ -92,6 +96,7 @@
     },
     {
       "account": "Antigravity",
+      "blocked_reason": null,
       "burn_pct_per_hour": null,
       "burn_window": null,
       "checked_at": "\u003ctimestamp\u003e",
@@ -114,6 +119,7 @@
     },
     {
       "account": null,
+      "blocked_reason": null,
       "burn_pct_per_hour": null,
       "burn_window": null,
       "checked_at": "\u003ctimestamp\u003e",

@@ -125,6 +125,7 @@ redact_task = false # true: task=null, SHA-256 of raw task bytes retained
 [cooldown]
 auto = true
 default = "1h"
+out_of_credits = "6h" # credit or spend-cap stops with no known reset
 
 # Mid-task handoff (`sb exec` and MCP sb_exec only): when the running account
 # hits a limit, continue on the next eligible account (same family first) with a

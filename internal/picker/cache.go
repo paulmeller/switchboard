@@ -20,6 +20,7 @@ type cachedRow struct {
 	WeeklyReset *string   `json:"weekly_resets_at"`
 	Five        *float64  `json:"five_hour_used_pct"`
 	FiveReset   *string   `json:"five_hour_resets_at"`
+	Blocked     *string   `json:"blocked_reason,omitempty"`
 }
 
 // Cached collects only needed rows. Failed fetches may use entries up to TTL+5m old.
@@ -47,6 +48,7 @@ func Cached(ctx context.Context, source usage.Source, path string, rows []usage.
 			r.WeeklyResetsAt = e.WeeklyReset
 			r.FiveHourUsedPct = e.Five
 			r.FiveHourResetsAt = e.FiveReset
+			r.BlockedReason = e.Blocked
 			r.CheckedAt = e.At.UTC().Format(time.RFC3339)
 			return r
 		}
@@ -63,7 +65,7 @@ func Cached(ctx context.Context, source usage.Source, path string, rows []usage.
 		out = append(out, fetched)
 		if code == 0 {
 			live = append(live, fetched)
-			e := cachedRow{r.Tool, r.Profile, now, fetched.WeeklyUsedPct, fetched.WeeklyResetsAt, fetched.FiveHourUsedPct, fetched.FiveHourResetsAt}
+			e := cachedRow{r.Tool, r.Profile, now, fetched.WeeklyUsedPct, fetched.WeeklyResetsAt, fetched.FiveHourUsedPct, fetched.FiveHourResetsAt, fetched.BlockedReason}
 			if old != nil {
 				*old = e
 			} else {
@@ -90,7 +92,7 @@ func Fresh(path, tool, profile string, ttl time.Duration, now time.Time) (usage.
 	}
 	for _, e := range entries {
 		if e.Tool == tool && e.Profile == profile && !e.At.After(now) && now.Sub(e.At) < ttl && validCache(e) {
-			return usage.Row{Tool: tool, Profile: profile, WeeklyUsedPct: e.Weekly, WeeklyResetsAt: e.WeeklyReset, FiveHourUsedPct: e.Five, FiveHourResetsAt: e.FiveReset}, true
+			return usage.Row{Tool: tool, Profile: profile, WeeklyUsedPct: e.Weekly, WeeklyResetsAt: e.WeeklyReset, FiveHourUsedPct: e.Five, FiveHourResetsAt: e.FiveReset, BlockedReason: e.Blocked}, true
 		}
 	}
 	return usage.Row{}, false
@@ -107,6 +109,13 @@ func validCache(e cachedRow) bool {
 			if _, err := time.Parse(time.RFC3339, *v); err != nil {
 				return false
 			}
+		}
+	}
+	if e.Blocked != nil {
+		switch *e.Blocked {
+		case usage.BlockedCredits, usage.BlockedUsage, usage.BlockedRate:
+		default:
+			return false
 		}
 	}
 	return !e.At.IsZero()

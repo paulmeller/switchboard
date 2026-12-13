@@ -91,6 +91,9 @@ type Cooldown struct {
 	Auto bool `toml:"auto"`
 	// Default applies when neither the CLI output nor usage names a reset.
 	Default string `toml:"default"`
+	// OutOfCredits replaces Default for a credit or spend-cap stop, which does
+	// not clear on a short schedule.
+	OutOfCredits string `toml:"out_of_credits"`
 }
 
 // Handoff configures continuing a limited headless job on another account.
@@ -281,7 +284,7 @@ func (c Config) ParseAccount(s string) (provider.Account, error) {
 }
 
 func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config, error) {
-	c := Config{Handoff: Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", AccountFloor: 0.5, DifficultyFloor: 0.5}
+	c := Config{Handoff: Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h", OutOfCredits: "6h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", AccountFloor: 0.5, DifficultyFloor: 0.5}
 	b, e := os.ReadFile(path)
 	if e == nil {
 		if toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c) != nil {
@@ -347,6 +350,9 @@ func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config
 	}
 	if d, err := time.ParseDuration(c.Cooldown.Default); err != nil || d <= 0 || d > state.MaxCooldown {
 		return c, errors.New("cooldown default must be a positive duration of at most 720h")
+	}
+	if d, err := time.ParseDuration(c.Cooldown.OutOfCredits); err != nil || d <= 0 || d > state.MaxCooldown {
+		return c, errors.New("cooldown out_of_credits must be a positive duration of at most 720h")
 	}
 	if c.Handoff.MaxHandoffs < 0 {
 		return c, errors.New("handoff max_handoffs must be 0 or more")

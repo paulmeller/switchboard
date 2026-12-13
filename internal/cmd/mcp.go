@@ -106,7 +106,7 @@ func mcpTools() []map[string]any {
 		},
 		{
 			"name":        "sb_status",
-			"description": "Check login status and local cooldowns (until and reason) across all configured AI CLI accounts.",
+			"description": "Check account health (ok, cooldown, out_of_credits, signed_out, unknown), login status and local cooldowns across all configured AI CLI accounts.",
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{

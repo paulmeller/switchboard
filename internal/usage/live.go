@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"switchboard/internal/provider"
+	"switchboard/internal/state"
 )
 
 // Operation is a closed read-only allowlist, separate from task execution.
@@ -21,7 +23,7 @@ type Operation uint8
 const (
 	CodexLimits Operation = iota
 	ClaudeLogin
-	GrokUsage
+	GrokBilling
 	AgyUsage
 	ClaudeUsage
 )
@@ -42,8 +44,9 @@ func (c Commands) Read(ctx context.Context, op Operation, env []string) ([]byte,
 		name, args = "codex", []string{"-s", "read-only", "app-server"}
 	case ClaudeLogin:
 		name, args = "claude", []string{"auth", "status", "--json"}
-	case GrokUsage:
-		name, args = "grok", []string{"usage", "--json"}
+	case GrokBilling:
+		// --no-leader: never connect to, or start, Grok's background service.
+		name, args = "grok", []string{"agent", "--no-leader", "stdio"}
 	case AgyUsage:
 		// Print-mode slash-command expansion of the built-in /usage; never free text.
 		name, args = "agy", []string{"--output-format", "json", "--print", "/usage"}
@@ -53,7 +56,7 @@ func (c Commands) Read(ctx context.Context, op Operation, env []string) ([]byte,
 	default:
 		return nil, errors.New("unsupported operation")
 	}
-	if op == GrokUsage {
+	if op == GrokBilling {
 		path, err := provider.LookTool(name, c.Home, env)
 		if err != nil {
 			return nil, err
@@ -64,11 +67,14 @@ func (c Commands) Read(ctx context.Context, op Operation, env []string) ([]byte,
 	cmd.Env = env
 	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 100 * time.Millisecond
-	if op == ClaudeUsage {
-		// Print mode skips the trust prompt, so never load a project's hooks or settings.
+	if op == GrokBilling {
+		cmd.Env = append(append([]string{}, env...), "GROK_DISABLE_AUTOUPDATER=1")
+	}
+	if op == ClaudeUsage || op == GrokBilling {
+		// Never load a project's hooks or settings.
 		cmd.Dir = "/"
 	}
-	if op != CodexLimits {
+	if op != CodexLimits && op != GrokBilling {
 		var out bounded
 		cmd.Stdout = &out
 		err := cmd.Run()
@@ -105,7 +111,11 @@ func (c Commands) Read(ctx context.Context, op Operation, env []string) ([]byte,
 		_ = cmd.Wait()
 		stop.Stop()
 	}()
-	result, err := rateRPC(stdout, stdin)
+	rpc := rateRPC
+	if op == GrokBilling {
+		rpc = billingRPC
+	}
+	result, err := rpc(stdout, stdin)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -127,6 +137,48 @@ func (b *bounded) Write(p []byte) (int, error) {
 	b.data = append(b.data, p...)
 	return n, nil
 }
+
+// billingRPC writes exactly two requests: initialize and the billing extension
+// (extension methods carry a "_" prefix on the wire). No session or prompt
+// exists. Notifications in between are discarded unread.
+func billingRPC(reader io.Reader, writer io.Writer) ([]byte, error) {
+	enc := json.NewEncoder(writer)
+	send := func(id int, method string, params any) error {
+		return enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	}
+	if err := send(1, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}); err != nil {
+		return nil, err
+	}
+	scanner := bufio.NewScanner(io.LimitReader(reader, maxBillingBytes))
+	scanner.Buffer(make([]byte, 4096), maxBillingBytes)
+	want := 1
+	for scanner.Scan() {
+		var msg struct {
+			ID     int             `json:"id"`
+			Method string          `json:"method"`
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &msg) != nil || msg.Method != "" || msg.ID != want {
+			continue
+		}
+		if len(msg.Error) > 0 && string(msg.Error) != "null" || len(msg.Result) == 0 || string(msg.Result) == "null" {
+			return nil, errors.New("RPC operation failed")
+		}
+		if want == 2 {
+			return msg.Result, nil
+		}
+		want = 2
+		if err := send(2, "_x.ai/billing", map[string]any{}); err != nil {
+			return nil, err
+		}
+	}
+	return nil, errors.New("incomplete RPC response")
+}
+
+// maxBillingBytes bounds the whole Grok exchange; its initialize reply and
+// startup notifications are far larger than Codex's.
+const maxBillingBytes = 4 << 20
 
 // rateRPC writes exactly three protocol messages. No thread, turn or prompt exists.
 func rateRPC(reader io.Reader, writer io.Writer) ([]byte, error) {
@@ -214,9 +266,16 @@ func (s Codex) Read(ctx context.Context, _, profile string) (Data, error) {
 		return Data{}, err
 	}
 	var payload struct {
-		Limits *struct {
+		Allowed *bool `json:"ordinaryUsageAllowed"`
+		Limits  *struct {
 			Primary   *window `json:"primary"`
 			Secondary *window `json:"secondary"`
+			Credits   *struct {
+				Has       bool `json:"hasCredits"`
+				Unlimited bool `json:"unlimited"`
+			} `json:"credits"`
+			Reached *string `json:"rateLimitReachedType"`
+			Spend   *bool   `json:"spendControlReached"`
 		} `json:"rateLimits"`
 	}
 	if json.Unmarshal(raw, &payload) != nil || payload.Limits == nil {
@@ -250,6 +309,27 @@ func (s Codex) Read(ctx context.Context, _, profile string) (Data, error) {
 				bucket["resets_at"] = *reset
 			}
 			d.Extra[strconv.Itoa(w.Minutes)+"_minute"] = bucket
+		}
+	}
+	reached := ""
+	if payload.Limits.Reached != nil {
+		reached = *payload.Limits.Reached
+	}
+	credits := payload.Limits.Credits != nil && (payload.Limits.Credits.Has || payload.Limits.Credits.Unlimited)
+	full := (d.Five != nil && *d.Five >= 100) || (d.Weekly != nil && *d.Weekly >= 100)
+	// Only the app-server's fixed labels are read; unknown ones are ignored.
+	switch {
+	case reached == "workspace_owner_credits_depleted" || reached == "workspace_member_credits_depleted" || (payload.Limits.Spend != nil && *payload.Limits.Spend):
+		d.Blocked = BlockedCredits
+	case credits: // purchased credits keep working past the included windows
+	case reached == "workspace_owner_usage_limit_reached" || reached == "workspace_member_usage_limit_reached":
+		d.Blocked = BlockedUsage
+	case reached == "rate_limit_reached":
+		d.Blocked = BlockedRate
+	case payload.Allowed != nil && !*payload.Allowed:
+		d.Blocked = BlockedCredits
+		if full {
+			d.Blocked = BlockedUsage
 		}
 	}
 	return d, nil
@@ -385,16 +465,122 @@ func mappedEnv(env []string, key, value string, extraStrip ...string) []string {
 }
 
 var (
-	errGrokUnavailable = errors.New("this Grok CLI can't report plan usage headlessly (`grok usage` needs Grok's background service, the daemon route)")
-	errGrokMissing     = errors.New(provider.MissingTool("grok"))
-	errGrokSchema      = errors.New("Grok usage schema unverified; quota unavailable")
+	errGrokUnavailable = safeError("Grok billing read failed (`grok agent stdio`); check `grok login`")
+	errGrokMissing     = safeError(provider.MissingTool("grok"))
+	errGrokSchema      = safeError("Grok billing reply had no usage percentage; quota unavailable")
 )
 
+const (
+	grokSource       = "live grok agent stdio x.ai/billing"
+	grokCachedSource = "live grok agent stdio x.ai/billing (cached)"
+	// GrokTimeout bounds one Grok row: a CLI start plus one billing request.
+	GrokTimeout = 15 * time.Second
+)
+
+// Grok reads the plan allowance over the CLI's own agent protocol, which needs
+// no background service, session or prompt.
 type Grok struct {
 	Runner   Runner
 	Env      []string
 	Home     string
 	Registry provider.Registry
+	// CacheDir and CacheTTL cache successful reads; ReadOnly never writes.
+	CacheDir string
+	CacheTTL time.Duration
+	ReadOnly bool
+}
+
+func (Grok) Timeout(string) time.Duration { return GrokTimeout }
+
+// grokQuota is the whitelist of normalized values; also the cache format.
+type grokQuota struct {
+	ObservedAt time.Time `json:"observed_at"`
+	Used       *float64  `json:"used_pct"`
+	Period     string    `json:"period"`
+	Reset      *string   `json:"resets_at"`
+}
+
+func (q grokQuota) data() Data {
+	yes := true
+	d := Data{ObservedAt: q.ObservedAt, LoginOK: &yes, Source: grokSource, Extra: map[string]any{"period": q.Period}}
+	if q.Period == "weekly" {
+		d.Weekly, d.WeeklyReset = q.Used, q.Reset
+		return d
+	}
+	// Other periods are reported, but not passed off as a weekly window.
+	d.Extra["period_used_pct"] = *q.Used
+	if q.Reset != nil {
+		d.Extra["period_resets_at"] = *q.Reset
+	}
+	return d
+}
+
+func parseGrokBilling(raw []byte, now time.Time) (grokQuota, error) {
+	var reply struct {
+		Config *struct {
+			Used   *float64 `json:"creditUsagePercent"`
+			Period *struct {
+				Type string `json:"type"`
+				End  string `json:"end"`
+			} `json:"currentPeriod"`
+		} `json:"config"`
+	}
+	if json.Unmarshal(raw, &reply) != nil || reply.Config == nil || reply.Config.Used == nil {
+		return grokQuota{}, errGrokSchema
+	}
+	used := *reply.Config.Used
+	// Over-allowance readings are still a full window.
+	if used > 100 {
+		used = 100
+	}
+	pct, ok := validPct(&used)
+	if !ok {
+		return grokQuota{}, errGrokSchema
+	}
+	q := grokQuota{ObservedAt: now, Used: &pct, Period: "unknown"}
+	if p := reply.Config.Period; p != nil {
+		switch p.Type {
+		case "USAGE_PERIOD_TYPE_WEEKLY":
+			q.Period = "weekly"
+		case "USAGE_PERIOD_TYPE_MONTHLY":
+			q.Period = "monthly"
+		}
+		if at, err := time.Parse(time.RFC3339, p.End); err == nil {
+			v := sydneyTime(at)
+			q.Reset = &v
+		}
+	}
+	return q, nil
+}
+
+func loadGrokCache(path string, ttl time.Duration, now time.Time) (Data, bool) {
+	var q grokQuota
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return Data{}, false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return Data{}, false
+	}
+	defer f.Close()
+	dec := json.NewDecoder(io.LimitReader(f, 4096))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&q) != nil {
+		return Data{}, false
+	}
+	age := now.Sub(q.ObservedAt)
+	if _, ok := validPct(q.Used); !ok || age < 0 || age >= ttl || (q.Period != "weekly" && q.Period != "monthly" && q.Period != "unknown") {
+		return Data{}, false
+	}
+	if q.Reset != nil {
+		if _, err := time.Parse(time.RFC3339, *q.Reset); err != nil {
+			return Data{}, false
+		}
+	}
+	d := q.data()
+	d.Source = grokCachedSource
+	d.Extra["cache_age_seconds"] = int64(age.Seconds())
+	return d, true
 }
 
 func (s Grok) Read(ctx context.Context, _, profile string) (Data, error) {
@@ -402,12 +588,22 @@ func (s Grok) Read(ctx context.Context, _, profile string) (Data, error) {
 	if s.Registry != nil {
 		spec := s.Registry.Spec(provider.Account{Tool: "grok", Profile: profile})
 		if spec.Home != "" {
-			if mapped, err := provider.Env(spec, s.Home, s.Env); err == nil {
-				env = mapped
+			mapped, err := provider.Env(spec, s.Home, s.Env)
+			if err != nil {
+				return Data{}, errGrokUnavailable
 			}
+			env = mapped
 		}
 	}
-	_, err := s.Runner.Read(ctx, GrokUsage, env)
+	now := time.Now()
+	path := ""
+	if s.CacheDir != "" && s.CacheTTL > 0 {
+		path = filepath.Join(s.CacheDir, "grok-usage-cache-"+profile+".json")
+		if d, ok := loadGrokCache(path, s.CacheTTL, now); ok {
+			return d, nil
+		}
+	}
+	raw, err := s.Runner.Read(ctx, GrokBilling, env)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Data{}, ctx.Err()
@@ -417,8 +613,14 @@ func (s Grok) Read(ctx context.Context, _, profile string) (Data, error) {
 		}
 		return Data{}, errGrokUnavailable
 	}
-	// No verified output schema is available yet; never guess quota fields.
-	return Data{}, errGrokSchema
+	q, err := parseGrokBilling(raw, now)
+	if err != nil {
+		return Data{}, err
+	}
+	if path != "" && !s.ReadOnly {
+		_ = state.SaveJSON(path, q) // best effort
+	}
+	return q.data(), nil
 }
 
 type Unsupported struct{}
@@ -457,6 +659,7 @@ func lookupEnvValue(env []string, key string) string {
 
 // Options are the caller's cache policy for Live sources.
 type Options struct {
+	// ClaudeCacheTTL caches the slow CLI reads (Claude /usage and Grok billing).
 	ClaudeCacheTTL time.Duration
 	ReadOnly       bool // dry runs: never write cache state
 }
@@ -464,5 +667,5 @@ type Options struct {
 func Live(home string, env []string, reg provider.Registry, opts Options) Sources {
 	runner := Commands{Home: home}
 	snapDir := SnapshotDir(home, lookupEnvValue(env, "XDG_STATE_HOME"))
-	return Sources{"codex": Codex{runner, home, env, reg}, "claude": Claude{Registry: reg, Runner: runner, Home: home, Env: env, SnapshotDir: snapDir, CacheDir: filepath.Dir(snapDir), CacheTTL: opts.ClaudeCacheTTL, ReadOnly: opts.ReadOnly}, "grok": Grok{Runner: runner, Env: env, Home: home, Registry: reg}, "agy": Agy{runner, home, env, reg}}
+	return Sources{"codex": Codex{runner, home, env, reg}, "claude": Claude{Registry: reg, Runner: runner, Home: home, Env: env, SnapshotDir: snapDir, CacheDir: filepath.Dir(snapDir), CacheTTL: opts.ClaudeCacheTTL, ReadOnly: opts.ReadOnly}, "grok": Grok{Runner: runner, Env: env, Home: home, Registry: reg, CacheDir: filepath.Dir(snapDir), CacheTTL: opts.ClaudeCacheTTL, ReadOnly: opts.ReadOnly}, "agy": Agy{runner, home, env, reg}}
 }

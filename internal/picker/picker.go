@@ -25,6 +25,8 @@ type Candidate struct {
 	Headroom    *float64 `json:"headroom"`
 	Chosen      bool     `json:"chosen"`
 	QuotaPool   *string  `json:"quota_pool,omitempty"`
+	// Blocked is the source's own reason the account cannot run.
+	Blocked *string `json:"blocked_reason,omitempty"`
 	// Skipped explains exclusion from automatic selection by the quota-pool or
 	// Codex primary rules.
 	Skipped *string `json:"skipped,omitempty"`
@@ -97,6 +99,9 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 		for _, r := range rows {
 			if r.Tool == a.Tool && r.Profile == a.Profile {
 				c.Weekly, c.Five, c.WeeklyReset, c.FiveReset = r.WeeklyUsedPct, r.FiveHourUsedPct, r.WeeklyResetsAt, r.FiveHourResetsAt
+				if r.BlockedReason != nil {
+					c.Blocked, c.Exhausted = r.BlockedReason, true
+				}
 			}
 		}
 		for _, w := range []struct {
