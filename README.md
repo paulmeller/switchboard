@@ -75,18 +75,19 @@ sb --dry-run 'refactor the config parser'
 sb 'implement the parser'
 ```
 
-## Use sb as an ACP agent (Zed)
+## Use sb as an ACP agent
 
-Run `sb acp` as an ACP agent for Zed. Each prompt is routed through the same
+Run `sb acp` as an ACP (Agent Client Protocol) agent for any client that
+speaks ACP. Each prompt is routed through the same
 headless execution, account selection, cooldowns and handoff as `sb exec`.
-Configure Zed's `settings.json` ([Custom Agents](https://zed.dev/docs/ai/external-agents)):
+Example: Zed, `settings.json` ([Custom Agents](https://zed.dev/docs/ai/external-agents)):
 
 ```json
 {"agent_servers": {"switchboard": {"type": "custom", "command": "sb", "args": ["acp"], "env": {}}}}
 ```
 
-Use the full path to `sb` if it is not on Zed's PATH. Zed's `dev: open acp
-logs` command helps debug. `mcpServers` supplied by the client are ignored.
+In Zed, use the full path to `sb` if it is not on Zed's PATH, and Zed's
+`dev: open acp logs` command helps debug. `mcpServers` supplied by the client are ignored.
 `--config`, `--no-log`, `--account`, and `SB_ACCOUNT` apply; `--dry-run` is
 rejected. Requests before initialization are accepted. A failed routed run returns a JSON-RPC error -32603 with a safe sb reason
 ([ACP errors](https://agentclientprotocol.com/protocol/v1/error): the receiver failed unexpectedly).

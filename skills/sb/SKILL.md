@@ -86,8 +86,9 @@ unavailable data stays null. Grok usage is its
 weekly plan allowance. `blocked_reason` non-null means the account cannot run
 whatever the percentages say.
 
-ACP clients such as Zed can use sb as an agent; each prompt is a routed `sb exec`
-run and replies stream as `agent_message_chunk` text. In Zed `settings.json`:
+Any client that speaks ACP (the Agent Client Protocol) can use sb as an agent;
+each prompt is a routed `sb exec` run and replies stream as
+`agent_message_chunk` text. Example, in Zed `settings.json`:
 
 ```json
 {"agent_servers": {"switchboard": {"type": "custom", "command": "sb", "args": ["acp"], "env": {}}}}
