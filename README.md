@@ -75,6 +75,29 @@ sb --dry-run 'refactor the config parser'
 sb 'implement the parser'
 ```
 
+## Compare replies with `sb council`
+
+Run one prompt in parallel across Claude, Codex and Antigravity by default.
+Use `--members` to choose tools or pin accounts. Results follow member order.
+
+```sh
+sb council 'Review the staged diff for regressions'
+sb --dry-run council --members codex/work,grok 'Review the migration'
+sb --json council --members codex,agy --timeout 90s --schema review.json --prompt-file task.md
+```
+
+Dry runs hide the prompt and use local information only. Each live member
+gets a private scratch directory that sb removes afterward. Members share
+`--cwd`, so changes to the working tree persist. The default timeout is 2m
+per member.
+
+`--schema` checks replies against a JSON Schema subset (types, object and
+array rules, length and numeric bounds, enum, const, anyOf and oneOf).
+Other keywords are ignored. Inspect each member's `status`, `parsed` and
+`schema_errors` in JSON. Exit 0 means at least one succeeded, 1 means all
+attempts failed or cleanup failed, 2 means invalid input and 3 means no
+eligible account.
+
 ## Use sb as an ACP agent
 
 Run `sb acp` as an ACP (Agent Client Protocol) agent for any client that
@@ -109,6 +132,61 @@ session receives -32002 "session not found" with the requested `sessionId` in er
 - No streaming of tool activity. Output is whatever the CLI prints in headless
   mode; some CLIs print little until the end, so chunks can arrive late or in one piece.
 - One prompt at a time per session.
+
+## Local MCP connector on macOS (Grok Bot)
+
+Install Switchboard and find the executable.
+
+```sh
+brew install paulmeller/tap/switchboard
+which sb
+```
+
+GUI apps may not inherit your shell's PATH. Use the absolute path from
+`which sb` when adding a local stdio MCP connector in Grok Bot. Homebrew
+typically uses `/opt/homebrew/bin/sb` on Apple Silicon and `/usr/local/bin/sb`
+on Intel. The client starts the server, so you don't need launchd.
+
+```json
+{
+  "mcpServers": {
+    "switchboard": {
+      "command": "/opt/homebrew/bin/sb",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+For a custom config, use `"args": ["--config", "/absolute/path/config.toml", "mcp"]`.
+Make sure the connector's PATH also includes the provider CLIs you use.
+
+Check the config and handshake offline, or probe stdio directly.
+
+```sh
+/opt/homebrew/bin/sb mcp check
+sb mcp check --json
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}' | /opt/homebrew/bin/sb mcp
+```
+
+The check doesn't launch provider CLIs or verify account access. While serving,
+stdout carries only newline-delimited JSON-RPC. Server logs and diagnostics go
+to stderr.
+
+| Tool | Permission | What it does |
+| --- | --- | --- |
+| `sb_route` | Read-only | Previews routing without logging. A configured classifier with a key can receive the task text. |
+| `sb_status` | Read-only | Checks login, cooldowns and quota. |
+| `sb_jobs` | Read-only | Lists local exec, headless and Rex job states without contacting providers. |
+| `sb_usage` | Read-only | Reads provider quota where available. |
+| `sb_council` | Write | Runs the prompt on several coding CLIs in parallel; members can change the shared working directory. |
+| `sb_exec` | Write | Runs a coding CLI that can edit files and execute commands. |
+| `sb_cooldown` | Write | Sets a local cooldown. Repeating the call can extend it. |
+
+For read-only access, allow only `sb_route`, `sb_status`, `sb_usage` and `sb_jobs` in
+per-connector permissions. `sb_jobs` reads local state only; the others can contact providers. Status and usage
+may refresh local caches and history. Login alone doesn't establish remaining
+credits.
 
 ## Profiles & Accounts
 
@@ -325,9 +403,8 @@ HMAC-SHA256 of the raw body. Without a key, delivery is unsigned.
      `codex exec`, `agy --print`, or `grok -p`) so scripts and orchestrators
      can stripe work across your flat-rate subscriptions instead of burning
      metered API tokens.
-   - `sb mcp` runs a stdio MCP server exposing `sb_route`, `sb_exec`,
-     `sb_status`, `sb_usage`, `sb_jobs`, and `sb_cooldown` for `grokbot` (add
-     `command = "sb"`, `args = ["mcp"]` to your MCP config).
+   - `sb mcp` serves [local stdio MCP tools](#local-mcp-connector-on-macos-grok-bot),
+     including `sb_council` and `sb_jobs`. Run `sb mcp check` to verify the configuration and handshake.
 5. **Cooldowns:** cooled accounts are skipped by automatic selection. `sb` sets
    them itself when a launch hits a limit (below).
 6. **Handoff:** a headless job that hits a limit continues on the next account
@@ -366,19 +443,53 @@ The same flags work for `claude`, `codex`, `agy` and `grok`; `sb` translates
 them into each CLI's own non-interactive options. `--yes` adds the tool's
 permission or sandbox bypass flags, so use it only where that is acceptable.
 
-Without `--yes`, `sb` adds no bypass flag, but each tool still applies its own
-defaults and settings, so this is **not a read-only mode**. In a smoke test
-asking each tool to write a file in an empty repository (agy 1.5.30, codex-cli
-0.163.0, Claude Code 2.1.346): Claude and Codex did not write it, Grok reported
-that it needed approval, and Antigravity wrote it anyway. All four exited `0`,
-so the exit status does not show that an action was refused. Codex without
-`--yes` also refuses to run outside a trusted directory such as a git
-repository.
+Without `--yes`, `sb` adds no bypass flag, and it runs Antigravity with
+`--mode plan`, overriding any `--mode` in `default_args`. Otherwise agy's print
+mode can write files without asking.
+Claude, Codex and Grok still apply their own defaults and settings, so this is
+**not a guaranteed read-only mode**: your tool settings and an account's
+`default_args` still apply and can allow writes. In a smoke test asking each
+tool to write a file in an empty repository (codex-cli 0.163.0, Claude Code
+2.1.346): Claude and Codex did not write it and Grok reported that it needed
+approval. With agy 1.5.30, `--mode plan` denied file writes, edits and shell
+commands, while `--sandbox` did not; agy warns that `--mode plan` has no effect
+while slash command expansion is disabled, but the denials still happened. A
+refused action may exit `0`, so the exit status does not show it.
+
+Outside a git repository, `sb headless codex` without `--yes` exits `2` before
+launch, even in `--dry-run`, unless the account's `default_args` skip the check. Pass
+`--yes` (which adds `--skip-git-repo-check` along with the bypass flag) or run
+inside a repository.
 
 Without a profile the account is chosen
 and fails over within the family (between Codex accounts only with
 `codex_account_hop = true`). `sb exec 'task'` remains the way to let `sb`
 choose the family too.
+
+### Build and review with `sb critic`
+
+```sh
+sb critic --lead codex --critic claude/work --prompt-file task.md --cwd . --max-rounds 2 --json
+```
+
+The lead works in the shared directory. The critic reviews the task, lead
+output and workspace. An `approve` verdict ends the run. On `revise`, the
+lead gets the summary and issues if another round remains. Set `--max-rounds`
+to 1 or 2 (default 2).
+
+Both roles accept a family or `family/profile`. Use `--lead-model` and
+`--critic-model` to override models, or `--prompt-file -` to read stdin.
+`--dry-run` previews both commands with the prompt hidden. The reviewer is
+asked to avoid edits. This is not enforced, and `--yes` enables permission
+or sandbox bypass flags for both tools.
+
+`--plain` prints a summary and final output. For an actual run, `--json`
+returns `schema_version`, `status`, `approved`, `lead_account`, `critic_account`,
+`max_rounds`, `rounds_completed`, `final_output`, `final_verdict`, the `rounds`
+history and an optional `error`. Exit 0 means `approved` or a successful
+preview. Exit 1 still returns the result for `max_rounds_reached`,
+`lead_failed` or `critic_failed`. Invalid input or config exits 2 and no
+eligible account exits 3.
 
 ### Guardrails: `--stop-at`, `--tag`, `--watch`
 

@@ -131,6 +131,11 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			a.fail(run.code, fmt.Sprintf("handoff stopped: no eligible account to continue from %s%s; exit status %d", pick.ID(), note, run.code))
 			return run.code
 		}
+		if h != nil {
+			if err := checkGitDir(conf.Registry.Spec(next), h.options); err != nil {
+				return a.fail(2, err.Error())
+			}
+		}
 		reset, detail := "", run.limit.kind
 		if !run.limit.reset.IsZero() {
 			reset = sydneyClock(run.limit.reset, time.Now())
