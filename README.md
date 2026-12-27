@@ -410,6 +410,31 @@ and fails over within the family (between Codex accounts only with
 `codex_account_hop = true`). `sb exec 'task'` remains the way to let `sb`
 choose the family too.
 
+### Build and review with `sb critic`
+
+```sh
+sb critic --lead codex --critic claude/work --prompt-file task.md --cwd . --max-rounds 2 --json
+```
+
+The lead works in the shared directory. The critic reviews the task, lead
+output and workspace. An `approve` verdict ends the run. On `revise`, the
+lead gets the summary and issues if another round remains. Set `--max-rounds`
+to 1 or 2 (default 2).
+
+Both roles accept a family or `family/profile`. Use `--lead-model` and
+`--critic-model` to override models, or `--prompt-file -` to read stdin.
+`--dry-run` previews both commands with the prompt hidden. The reviewer is
+asked to avoid edits. This is not enforced, and `--yes` enables permission
+or sandbox bypass flags for both tools.
+
+`--plain` prints a summary and final output. For an actual run, `--json`
+returns `schema_version`, `status`, `approved`, `lead_account`, `critic_account`,
+`max_rounds`, `rounds_completed`, `final_output`, `final_verdict`, the `rounds`
+history and an optional `error`. Exit 0 means `approved` or a successful
+preview. Exit 1 still returns the result for `max_rounds_reached`,
+`lead_failed` or `critic_failed`. Invalid input or config exits 2 and no
+eligible account exits 3.
+
 ### Guardrails: `--stop-at`, `--tag`, `--watch`
 
 sb's own flags go **before** the tool name.
