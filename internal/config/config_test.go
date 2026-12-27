@@ -440,3 +440,15 @@ func TestDefaultsOnlyOverlayPreservesLaunchRegistry(t *testing.T) {
 		}
 	}
 }
+
+func TestWebhookConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for i, body := range []string{"", "url='https://example.test/jobs'\nsecret_env='SIGN_KEY'\ntimeout='30s'\nevents=['finished','failed','needs_input']", "url='file:///tmp'", "url='http://user@example.test'", "url='https://bad path'", "timeout='0s'", "timeout='31s'", "secret_env='bad-name'", "events=['running']", "secret=''"} {
+		if err := os.WriteFile(path, []byte("[webhook]\n"+body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path, "", ""); (err == nil) != (i < 2) {
+			t.Errorf("case %d: %v", i, err)
+		}
+	}
+}

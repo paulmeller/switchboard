@@ -115,8 +115,8 @@ exit 4
 			Tools []map[string]any `json:"tools"`
 		} `json:"result"`
 	}
-	if json.Unmarshal([]byte(lines[1]), &listResp) != nil || len(listResp.Result.Tools) != 6 {
-		t.Fatalf("expected 6 MCP tools, got %s", lines[1])
+	if json.Unmarshal([]byte(lines[1]), &listResp) != nil || len(listResp.Result.Tools) != 7 {
+		t.Fatalf("expected 7 MCP tools, got %s", lines[1])
 	}
 	var call struct {
 		Result struct {
@@ -132,6 +132,7 @@ exit 4
 	}
 	want := map[string][4]bool{
 		"sb_council":  {false, true, false, true},
+		"sb_jobs":     {true, false, true, false},
 		"sb_route":    {true, false, true, true},
 		"sb_status":   {true, false, true, true},
 		"sb_usage":    {true, false, true, true},
@@ -203,7 +204,7 @@ func TestMCPCheck(t *testing.T) {
 			ReadOnly *bool `json:"read_only"`
 		}
 	}
-	if json.Unmarshal(out.Bytes(), &report) != nil || !report.OK || report.Server != "switchboard" || report.Version != Version || report.Protocol != "2024-11-05" || len(report.Tools) != 6 {
+	if json.Unmarshal(out.Bytes(), &report) != nil || !report.OK || report.Server != "switchboard" || report.Version != Version || report.Protocol != "2024-11-05" || len(report.Tools) != 7 {
 		t.Fatal(out.String())
 	}
 	for _, tool := range report.Tools {

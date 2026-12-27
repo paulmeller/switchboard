@@ -465,7 +465,7 @@ ignore it. Tests use a fake rex binary only.
 
 `sb mcp` validates config before serving newline-delimited JSON-RPC on stdio.
 All tools declare the four MCP hints. Read-only tools are `sb_route` (dry-run
-with `--no-log`), `sb_status` and `sb_usage`. Writes are `sb_council`, `sb_exec` and
+with `--no-log`), `sb_status`, `sb_usage` and `sb_jobs`. Writes are `sb_council`, `sb_exec` and
 `sb_cooldown`. Only cooldown is local-only. `sb mcp check [--json]` validates
 config and runs initialize and tools/list in memory without launching CLIs or
 writing state. Exit 0 on success, 1 on failure, 2 for invalid input or config.

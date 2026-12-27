@@ -177,13 +177,14 @@ to stderr.
 | --- | --- | --- |
 | `sb_route` | Read-only | Previews routing without logging. A configured classifier with a key can receive the task text. |
 | `sb_status` | Read-only | Checks login, cooldowns and quota. |
+| `sb_jobs` | Read-only | Lists local exec, headless and Rex job states without contacting providers. |
 | `sb_usage` | Read-only | Reads provider quota where available. |
 | `sb_council` | Write | Runs the prompt on several coding CLIs in parallel; members can change the shared working directory. |
 | `sb_exec` | Write | Runs a coding CLI that can edit files and execute commands. |
 | `sb_cooldown` | Write | Sets a local cooldown. Repeating the call can extend it. |
 
-For read-only access, allow only `sb_route`, `sb_status` and `sb_usage` in
-per-connector permissions. All three can contact providers. Status and usage
+For read-only access, allow only `sb_route`, `sb_status`, `sb_usage` and `sb_jobs` in
+per-connector permissions. `sb_jobs` reads local state only; the others can contact providers. Status and usage
 may refresh local caches and history. Login alone doesn't establish remaining
 credits.
 
@@ -344,6 +345,37 @@ and `ls` prints recorded state only (note on stderr). Read-only Rex calls
 apart; mutating calls are never retried.
 
 
+## Job history and webhooks
+
+```sh
+sb jobs --json --repo myrepo --state failed --limit 10
+sb jobs --json --updated-since 2026-01-01T00:00:00Z
+```
+
+`sb jobs --json` and MCP `sb_jobs` read the latest 200 local exec/headless
+records (`jobs.json` in the state directory, overridable with `SB_JOBS_STATE`)
+and current Rex state without contacting any service. They return `{"jobs":[...]}`
+with `id`, `repo`, `job`, `state`, `updated_at`, nullable `exit_code` and `summary`.
+Local runs use the working directory basename and tag or command name.
+Results sort newest first, then by ascending ID. MCP accepts `repo`, `state`,
+positive `limit` and `updated_since`. The time bound is exclusive and requires
+RFC3339 (invalid values give CLI exit 2 or MCP error -32602).
+
+Set `[webhook]` in config.example.toml's format, `SB_WEBHOOK_URL` or
+`--webhook-url` to enable one best-effort JSON POST when `sb exec`, `sb headless`,
+`sb rex run` or `sb rex reap` settles a job. Configure detached jobs on **reap**.
+Dry runs send nothing. The timeout defaults to 5s (`SB_WEBHOOK_TIMEOUT`, max
+30s). Delivery failures leave the job exit code unchanged.
+
+The body adds `kind` (exec, headless or rex) and `event` to the job fields.
+States `ok`, `failed` and `needs_input` map to `job.finished`, `job.failed` and
+`job.needs_input`. The last is inferred from approval, login or input prompts
+on nonzero exit. Headers include `X-Switchboard-Event` and
+`X-Switchboard-Timestamp` (Unix seconds). With a nonempty `SB_WEBHOOK_SECRET`
+(or the variable named by `secret_env` or `--webhook-secret-env`),
+`X-Switchboard-Signature-256` is `sha256=` followed by the lowercase hex
+HMAC-SHA256 of the raw body. Without a key, delivery is unsigned.
+
 ## Routing, Quota Balancing & Cooldowns
 
 1. **Pins win immediately:** `--account tool/profile` > `SB_ACCOUNT` > TOML
@@ -372,7 +404,7 @@ apart; mutating calls are never retried.
      can stripe work across your flat-rate subscriptions instead of burning
      metered API tokens.
    - `sb mcp` serves [local stdio MCP tools](#local-mcp-connector-on-macos-grok-bot),
-     including `sb_council`. Run `sb mcp check` to verify the configuration and handshake.
+     including `sb_council` and `sb_jobs`. Run `sb mcp check` to verify the configuration and handshake.
 5. **Cooldowns:** cooled accounts are skipped by automatic selection. `sb` sets
    them itself when a launch hits a limit (below).
 6. **Handoff:** a headless job that hits a limit continues on the next account
