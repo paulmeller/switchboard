@@ -336,7 +336,8 @@ them into each CLI's own non-interactive options. `--yes` adds the tool's
 permission or sandbox bypass flags, so use it only where that is acceptable.
 
 Without `--yes`, `sb` adds no bypass flag, and it runs Antigravity with
-`--mode plan`, because agy's print mode otherwise writes files without asking.
+`--mode plan`, overriding any `--mode` in `default_args`. Otherwise agy's print
+mode can write files without asking.
 Claude, Codex and Grok still apply their own defaults and settings, so this is
 **not a guaranteed read-only mode**: your tool settings and an account's
 `default_args` still apply and can allow writes. In a smoke test asking each
@@ -347,8 +348,8 @@ commands, while `--sandbox` did not; agy warns that `--mode plan` has no effect
 while slash command expansion is disabled, but the denials still happened. A
 refused action may exit `0`, so the exit status does not show it.
 
-Codex refuses to run outside a git repository unless it is told to skip that
-check, so `sb headless codex` without `--yes` exits `2` there and says so. Pass
+Outside a git repository, `sb headless codex` without `--yes` exits `2` before
+launch, even in `--dry-run`, unless the account's `default_args` skip the check. Pass
 `--yes` (which adds `--skip-git-repo-check` along with the bypass flag) or run
 inside a repository.
 

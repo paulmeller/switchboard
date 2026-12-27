@@ -244,7 +244,7 @@ func headlessContract() map[string]any {
 		"codex":   "codex exec --cd DIR [--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check] [-m M] -, prompt on stdin",
 		"agy":     "agy --disable-slash-commands [--dangerously-skip-permissions | --mode plan] [--model M] --print PROMPT",
 		"grok":    "grok --cwd DIR [--always-approve] [-m M] --prompt-file FILE (or --single=PROMPT for stdin and handoffs)",
-		"yes":     "bracketed bypass flags are passed only with --yes; without it agy gets --mode plan (denies writes and commands) and codex outside a git repository is exit 2",
+		"yes":     "sb adds bypass flags only with --yes. Without it, agy gets --mode plan over any default mode. Outside a git repository, sb headless codex exits 2 before launch (including dry runs) unless default_args skips the check or --yes is set",
 		"exit":    "the child's status; 2 invalid input or unsupported model; 3 no eligible account",
 		"dry_run": "{dry_run, tool, profile, reason, cwd, command, prompt_via: stdin|argument|prompt-file, prompt_file, approvals_bypassed}; the prompt text is never printed",
 	}
