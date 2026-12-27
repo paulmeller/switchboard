@@ -110,6 +110,59 @@ session receives -32002 "session not found" with the requested `sessionId` in er
   mode; some CLIs print little until the end, so chunks can arrive late or in one piece.
 - One prompt at a time per session.
 
+## Local MCP connector on macOS (Grok Bot)
+
+Install Switchboard and find the executable.
+
+```sh
+brew install paulmeller/tap/switchboard
+which sb
+```
+
+GUI apps may not inherit your shell's PATH. Use the absolute path from
+`which sb` when adding a local stdio MCP connector in Grok Bot. Homebrew
+typically uses `/opt/homebrew/bin/sb` on Apple Silicon and `/usr/local/bin/sb`
+on Intel. The client starts the server, so you don't need launchd.
+
+```json
+{
+  "mcpServers": {
+    "switchboard": {
+      "command": "/opt/homebrew/bin/sb",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+For a custom config, use `"args": ["--config", "/absolute/path/config.toml", "mcp"]`.
+Make sure the connector's PATH also includes the provider CLIs you use.
+
+Check the config and handshake offline, or probe stdio directly.
+
+```sh
+/opt/homebrew/bin/sb mcp check
+sb mcp check --json
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}' | /opt/homebrew/bin/sb mcp
+```
+
+The check doesn't launch provider CLIs or verify account access. While serving,
+stdout carries only newline-delimited JSON-RPC. Server logs and diagnostics go
+to stderr.
+
+| Tool | Permission | What it does |
+| --- | --- | --- |
+| `sb_route` | Read-only | Previews routing without logging. A configured classifier with a key can receive the task text. |
+| `sb_status` | Read-only | Checks login, cooldowns and quota. |
+| `sb_usage` | Read-only | Reads provider quota where available. |
+| `sb_exec` | Write | Runs a coding CLI that can edit files and execute commands. |
+| `sb_cooldown` | Write | Sets a local cooldown. Repeating the call can extend it. |
+
+For read-only access, allow only `sb_route`, `sb_status` and `sb_usage` in
+per-connector permissions. All three can contact providers. Status and usage
+may refresh local caches and history. Login alone doesn't establish remaining
+credits.
+
 ## Profiles & Accounts
 
 Declare your accounts in `$XDG_CONFIG_HOME/switchboard/config.toml` (default
@@ -294,9 +347,8 @@ apart; mutating calls are never retried.
      `codex exec`, `agy --print`, or `grok -p`) so scripts and orchestrators
      can stripe work across your flat-rate subscriptions instead of burning
      metered API tokens.
-   - `sb mcp` runs a stdio MCP server exposing `sb_route`, `sb_exec`,
-     `sb_status`, `sb_usage`, and `sb_cooldown` for `grokbot` (add
-     `command = "sb"`, `args = ["mcp"]` to your MCP config).
+   - `sb mcp` serves [local stdio MCP tools](#local-mcp-connector-on-macos-grok-bot).
+     Run `sb mcp check` to verify the configuration and handshake.
 5. **Cooldowns:** cooled accounts are skipped by automatic selection. `sb` sets
    them itself when a launch hits a limit (below).
 6. **Handoff:** a headless job that hits a limit continues on the next account
