@@ -74,6 +74,8 @@ func TestMCPServe(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte(`#!/bin/sh
 echo "$1:$2"
 echo diagnostic >&2
+# Council members run in their own scratch directory and succeed; sb_exec fails.
+if [ -n "$SB_COUNCIL_SCRATCH_DIR" ]; then exit 0; fi
 exit 4
 `), 0o700); err != nil {
 		t.Fatal(err)
@@ -93,8 +95,9 @@ exit 4
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sb_route","arguments":{"task":"implement parser"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sb_exec","arguments":{"task":"implement parser"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"sb_council","arguments":{"prompt":"review parser","members":"codex/work"}}}`,
 		`{broken`,
-		`{"jsonrpc":"2.0","id":5,"method":"unknown"}`,
+		`{"jsonrpc":"2.0","id":6,"method":"unknown"}`,
 	}, "\n") + "\n"
 
 	a.In = strings.NewReader(reqs)
@@ -104,18 +107,31 @@ exit 4
 		t.Fatal("mcp failed", diag.String())
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 6 {
-		t.Fatalf("expected 6 MCP responses, got %d: %s", len(lines), out.String())
+	if len(lines) != 7 {
+		t.Fatalf("expected 7 MCP responses, got %d: %s", len(lines), out.String())
 	}
 	var listResp struct {
 		Result struct {
 			Tools []map[string]any `json:"tools"`
 		} `json:"result"`
 	}
-	if json.Unmarshal([]byte(lines[1]), &listResp) != nil || len(listResp.Result.Tools) != 5 {
-		t.Fatalf("expected 5 MCP tools, got %s", lines[1])
+	if json.Unmarshal([]byte(lines[1]), &listResp) != nil || len(listResp.Result.Tools) != 6 {
+		t.Fatalf("expected 6 MCP tools, got %s", lines[1])
+	}
+	var call struct {
+		Result struct {
+			Content []struct{ Text string }
+			IsError bool
+		}
+	}
+	var report councilReport
+	if json.Unmarshal([]byte(lines[4]), &call) != nil || call.Result.IsError || len(call.Result.Content) != 1 ||
+		json.Unmarshal([]byte(call.Result.Content[0].Text), &report) != nil || len(report.Members) != 1 ||
+		report.Members[0].Account != "codex/work" || report.Members[0].Status != "success" {
+		t.Fatalf("sb_council response %s", lines[4])
 	}
 	want := map[string][4]bool{
+		"sb_council":  {false, true, false, true},
 		"sb_route":    {true, false, true, true},
 		"sb_status":   {true, false, true, true},
 		"sb_usage":    {true, false, true, true},
@@ -144,8 +160,8 @@ exit 4
 			Result  struct{ IsError bool }
 		}
 		if json.Unmarshal([]byte(line), &reply) != nil || reply.JSONRPC != "2.0" ||
-			string(reply.ID) != []string{"1", "2", "3", "4", "null", "5"}[i] ||
-			reply.Error.Code != []int{0, 0, 0, 0, -32700, -32601}[i] || reply.Result.IsError != (i == 3) {
+			string(reply.ID) != []string{"1", "2", "3", "4", "5", "null", "6"}[i] ||
+			reply.Error.Code != []int{0, 0, 0, 0, 0, -32700, -32601}[i] || reply.Result.IsError != (i == 3) {
 			t.Fatalf("unexpected response %s", line)
 		}
 	}
@@ -153,8 +169,8 @@ exit 4
 		t.Fatal(lines[3])
 	}
 	records, err := decision.Read(decision.Path(home, ""))
-	if err != nil || len(records) != 1 || records[0].DryRun {
-		t.Fatalf("expected only the exec decision, got %d (%v)", len(records), err)
+	if err != nil || len(records) != 2 || records[0].DryRun || records[1].DryRun {
+		t.Fatalf("expected the exec decision and one council member decision, got %d (%v)", len(records), err)
 	}
 }
 
@@ -187,11 +203,11 @@ func TestMCPCheck(t *testing.T) {
 			ReadOnly *bool `json:"read_only"`
 		}
 	}
-	if json.Unmarshal(out.Bytes(), &report) != nil || !report.OK || report.Server != "switchboard" || report.Version != Version || report.Protocol != "2024-11-05" || len(report.Tools) != 5 {
+	if json.Unmarshal(out.Bytes(), &report) != nil || !report.OK || report.Server != "switchboard" || report.Version != Version || report.Protocol != "2024-11-05" || len(report.Tools) != 6 {
 		t.Fatal(out.String())
 	}
 	for _, tool := range report.Tools {
-		if tool.ReadOnly == nil || *tool.ReadOnly != (tool.Name != "sb_exec" && tool.Name != "sb_cooldown") {
+		if tool.ReadOnly == nil || *tool.ReadOnly != (tool.Name != "sb_exec" && tool.Name != "sb_cooldown" && tool.Name != "sb_council") {
 			t.Fatal(out.String())
 		}
 	}
