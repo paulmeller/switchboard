@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 )
 
 type mcpRequest struct {
@@ -80,6 +81,12 @@ func (a *App) serveMCP(c CLI) int {
 
 func mcpTools() []map[string]any {
 	return []map[string]any{
+		{"name": "sb_council", "description": "Run a prompt in parallel and compare replies, optionally validating against a local JSON Schema.", "inputSchema": map[string]any{
+			"type": "object", "required": []string{"prompt"}, "properties": map[string]any{
+				"prompt": map[string]string{"type": "string"}, "members": map[string]string{"type": "string", "description": "Comma-separated tools or tool/profile targets"},
+				"schema": map[string]string{"type": "string"}, "cwd": map[string]string{"type": "string"}, "timeout": map[string]string{"type": "string", "description": "Per-member duration, e.g. 2m"},
+			},
+		}},
 		{
 			"name":        "sb_route",
 			"description": "Dry-run route a coding task to the best flat-rate AI subscription (Claude, Codex, Antigravity) without launching.",
@@ -160,6 +167,28 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 		args = append(args, "--no-log")
 	}
 	switch call.Name {
+	case "sb_council":
+		prompt, ok := str("prompt")
+		if !ok || strings.TrimSpace(prompt) == "" {
+			return nil, map[string]any{"code": -32602, "message": "invalid params"}
+		}
+		if c.DryRun {
+			args = append(args, "--dry-run")
+		}
+		if c.NoModelCheck {
+			args = append(args, "--no-model-check")
+		}
+		args = append(args, "--json", "council", "--prompt-file=-")
+		sub.In = strings.NewReader(prompt)
+		for _, key := range []string{"members", "schema", "cwd", "timeout"} {
+			v, ok := str(key)
+			if !ok {
+				return nil, map[string]any{"code": -32602, "message": "invalid params"}
+			}
+			if v != "" {
+				args = append(args, "--"+key+"="+v)
+			}
+		}
 	case "sb_route":
 		task, ok1 := str("task")
 		acct, ok2 := str("account")

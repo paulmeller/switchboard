@@ -91,6 +91,7 @@ func TestMCPServe(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sb_route","arguments":{"task":"implement parser"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sb_exec","arguments":{"task":"implement parser"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"sb_council","arguments":{"prompt":"review parser","members":"codex/work"}}}`,
 	}, "\n") + "\n"
 
 	a.In = strings.NewReader(reqs)
@@ -100,16 +101,28 @@ func TestMCPServe(t *testing.T) {
 		t.Fatal("mcp failed", diag.String())
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("expected 4 MCP responses, got %d: %s", len(lines), out.String())
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 MCP responses, got %d: %s", len(lines), out.String())
 	}
 	var listResp struct {
 		Result struct {
 			Tools []map[string]any `json:"tools"`
 		} `json:"result"`
 	}
-	if json.Unmarshal([]byte(lines[1]), &listResp) != nil || len(listResp.Result.Tools) != 5 {
-		t.Fatalf("expected 5 MCP tools, got %s", lines[1])
+	if json.Unmarshal([]byte(lines[1]), &listResp) != nil || len(listResp.Result.Tools) != 6 {
+		t.Fatalf("expected 6 MCP tools, got %s", lines[1])
+	}
+	var call struct {
+		Result struct {
+			Content []struct{ Text string }
+			IsError bool
+		}
+	}
+	var report councilReport
+	if json.Unmarshal([]byte(lines[4]), &call) != nil || call.Result.IsError || len(call.Result.Content) != 1 ||
+		json.Unmarshal([]byte(call.Result.Content[0].Text), &report) != nil || len(report.Members) != 1 ||
+		report.Members[0].Account != "codex/work" || report.Members[0].Status != "success" {
+		t.Fatalf("sb_council response %s", lines[4])
 	}
 	if len(gotArgs) != 2 || gotArgs[0] != "exec" || gotArgs[1] != "implement parser" {
 		t.Fatalf("sb_exec did not run codex exec: %v", gotArgs)

@@ -61,6 +61,10 @@ func (a *App) readPrompt(path string) (string, error) {
 	if in == nil {
 		return "", errors.New("no stdin to read the prompt from")
 	}
+	return readPromptText(in)
+}
+
+func readPromptText(in io.Reader) (string, error) {
 	raw, err := io.ReadAll(io.LimitReader(in, maxPromptBytes+1))
 	switch {
 	case err != nil:

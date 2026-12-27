@@ -149,3 +149,17 @@ most 16 nonempty strings, each at most 256 bytes, without NUL or newlines.
 Usage `burn=` is the binding window's percentage points per hour; `stop=` is
 its estimated Sydney time at the exhaustion threshold. Insufficient history or
 an estimate after reset gives `n/a`; Grok has no burn estimate.
+
+## Compare replies with `sb council`
+
+```sh
+sb --dry-run council 'Review the diff'
+sb --json council --members codex/work,agy --schema review.json --prompt-file task.md
+```
+
+The default members are claude, codex and agy. They run concurrently in
+the same working directory, so avoid conflicting edits. Only scratch files
+are cleaned up. Use `--timeout` to change the 2m per-member limit. Check
+each member's `status` in request order even on exit 0, which needs only one
+success. For `schema_invalid`, inspect `schema_errors`. Validation supports
+the JSON Schema subset documented in the README.

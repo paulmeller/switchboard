@@ -75,6 +75,29 @@ sb --dry-run 'refactor the config parser'
 sb 'implement the parser'
 ```
 
+## Compare replies with `sb council`
+
+Run one prompt in parallel across Claude, Codex and Antigravity by default.
+Use `--members` to choose tools or pin accounts. Results follow member order.
+
+```sh
+sb council 'Review the staged diff for regressions'
+sb --dry-run council --members codex/work,grok 'Review the migration'
+sb --json council --members codex,agy --timeout 90s --schema review.json --prompt-file task.md
+```
+
+Dry runs hide the prompt and use local information only. Each live member
+gets a private scratch directory that sb removes afterward. Members share
+`--cwd`, so changes to the working tree persist. The default timeout is 2m
+per member.
+
+`--schema` checks replies against a JSON Schema subset (types, object and
+array rules, length and numeric bounds, enum, const, anyOf and oneOf).
+Other keywords are ignored. Inspect each member's `status`, `parsed` and
+`schema_errors` in JSON. Exit 0 means at least one succeeded, 1 means all
+attempts failed or cleanup failed, 2 means invalid input and 3 means no
+eligible account.
+
 ## Use sb as an ACP agent
 
 Run `sb acp` as an ACP (Agent Client Protocol) agent for any client that
@@ -294,7 +317,7 @@ apart; mutating calls are never retried.
      `codex exec`, `agy --print`, or `grok -p`) so scripts and orchestrators
      can stripe work across your flat-rate subscriptions instead of burning
      metered API tokens.
-   - `sb mcp` runs a stdio MCP server exposing `sb_route`, `sb_exec`,
+   - `sb mcp` runs a stdio MCP server exposing `sb_route`, `sb_exec`, `sb_council`,
      `sb_status`, `sb_usage`, and `sb_cooldown` for `grokbot` (add
      `command = "sb"`, `args = ["mcp"]` to your MCP config).
 5. **Cooldowns:** cooled accounts are skipped by automatic selection. `sb` sets
