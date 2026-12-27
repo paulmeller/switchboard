@@ -34,6 +34,16 @@ sb cooldown codex/work --clear
 sb acp
 ```
 
+Use `--client-request-id=build:42` on `sb exec` or `sb rex run`, or pass
+`clientRequestId` to MCP `sb_exec`. IDs allow 1–128 ASCII letters, digits and
+`._:-`. Retries wait for an active run and replay its output and exit code.
+A detached Rex retry returns the original launch. A conflicting request exits
+2. If the earlier run left an unfinished record, sb exits 1 without relaunching.
+
+Use `--machine=NAME` (MCP `machine`) to require `local`, the OS hostname or
+its short name, ignoring case. Empty means local. Remote dispatch is unavailable,
+so any other target fails before routing or contacting Rex.
+
 `sb exec` uses headless CLI modes: `claude -p`, `codex exec`, `agy --print`, or
 `grok -p`. Rules or the optional classifier choose a family; its signed-in
 accounts outside cooldown are ranked by headroom, but under-cap accounts whose

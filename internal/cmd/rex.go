@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -195,6 +196,16 @@ func (a *App) rexRun(c CLI, x rexCtx) int {
 			return a.fail(2, "--stdin must be a readable file")
 		}
 	}
+	if c.ClientRequestID != nil && !c.DryRun {
+		return a.once(c, "rex", append([]string{r.Repo, r.Job, cwd, stdin, strconv.FormatBool(r.Detach)}, argv...), func(app *App) int {
+			return app.launchRex(c, x, argv, cwd, stdin)
+		})
+	}
+	return a.launchRex(c, x, argv, cwd, stdin)
+}
+
+func (a *App) launchRex(c CLI, x rexCtx, argv []string, cwd, stdin string) int {
+	r := c.Rex.Run
 	logDir := filepath.Join(x.logRoot, r.Repo)
 	logPath := filepath.Join(logDir, r.Job+".log")
 	start := time.Now()
@@ -247,6 +258,9 @@ func (a *App) rexRun(c CLI, x rexCtx) int {
 		return a.rexFail(err)
 	}
 	doc := map[string]any{"repo": r.Repo, "job": r.Job, "session_id": sid, "window_id": wid, "block_id": bid, "log": logPath, "state": "running", "exit_code": nil}
+	if c.ClientRequestID != nil {
+		a.rexLaunch = doc
+	}
 	if r.Detach {
 		a.logRexJob(c, r.Repo, r.Job, sid, wid, nil, nil, argv)
 		return a.emit(c, doc, []string{r.Repo + "\t" + r.Job + "\t" + sid + "\t" + wid + "\t" + bid})

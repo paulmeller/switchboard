@@ -98,8 +98,10 @@ func mcpTools() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"task":    map[string]any{"type": "string", "description": "Task prompt to execute headlessly"},
-					"account": map[string]any{"type": "string", "description": "Optional tool/profile pin; disables handoff"},
+					"clientRequestId": map[string]any{"type": "string", "pattern": validRequestID.String()},
+					"machine":         map[string]any{"type": "string", "description": "Local hostname, short name or local"},
+					"task":            map[string]any{"type": "string", "description": "Task prompt to execute headlessly"},
+					"account":         map[string]any{"type": "string", "description": "Optional tool/profile pin; disables handoff"},
 				},
 				"required": []string{"task"},
 			},
@@ -178,6 +180,20 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 		}
 		if acct != "" {
 			args = append(args, "--account="+acct)
+		}
+		if v, present := call.Arguments["clientRequestId"]; present {
+			id, ok := v.(string)
+			if !ok || !validRequestID.MatchString(id) {
+				return nil, map[string]any{"code": -32602, "message": "invalid clientRequestId"}
+			}
+			args = append(args, "--client-request-id="+id)
+		}
+		if v, present := call.Arguments["machine"]; present {
+			machine, ok := v.(string)
+			if !ok {
+				return nil, map[string]any{"code": -32602, "message": "invalid machine"}
+			}
+			args = append(args, "--machine="+machine)
 		}
 		args = append(args, "exec", "--", task)
 		sub.report = &execReport{Handoffs: []handoffStep{}}
