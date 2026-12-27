@@ -466,6 +466,28 @@ and fails over within the family (between Codex accounts only with
 `codex_account_hop = true`). `sb exec 'task'` remains the way to let `sb`
 choose the family too.
 
+### Retrying launches and targeting a machine
+
+Use `--client-request-id=build:42` on `sb exec` or `sb rex run`, or pass
+`clientRequestId` to MCP `sb_exec`. IDs allow 1–128 ASCII letters, digits and
+`._:-`. Retries wait for an active run and replay its output and exit code.
+A detached Rex retry returns the original launch. A conflicting request exits
+2. If the earlier run left an unfinished record, sb exits 1 without relaunching.
+
+Use `--machine=NAME` (MCP `machine`) to require `local`, the OS hostname or
+its short name, ignoring case. Empty means local. Remote dispatch is unavailable,
+so any other target fails before routing or contacting Rex.
+
+Keep the task, account pin and machine unchanged. Rex compares repo, job,
+working directory, stdin path, detach mode, command arguments and machine. Exec and Rex
+have separate ID namespaces. Dry runs leave request records untouched.
+
+Records persist in `requests/` under the Switchboard state directory (mode
+0600 per file). Request fingerprints are hashes. Replayed output can contain
+sensitive text, including prompts echoed by tools. Each stream retains its
+first 4 MiB and replay warns on truncation. Removing records removes retry
+protection.
+
 ### Build and review with `sb critic`
 
 ```sh

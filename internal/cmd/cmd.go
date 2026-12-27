@@ -51,7 +51,11 @@ type CLI struct {
 	Codex              Launch `cmd:"" passthrough:"" help:"Balance Codex accounts and exec; optional profile pin."`
 	Agy                Launch `cmd:"" passthrough:"" help:"Balance configured Antigravity accounts and exec; optional profile pin."`
 	Grok               Launch `cmd:"" passthrough:"" help:"Balance configured Grok accounts and exec; optional profile pin."`
-	Status             struct {
+
+	ClientRequestID *string `name:"client-request-id" placeholder:"ID" help:"Replay retries of exec or rex run with this request ID."`
+	Machine         *string `placeholder:"NAME" help:"Require this local machine for exec or rex run."`
+
+	Status struct {
 		Refresh bool `help:"Probe logins and read quota live instead of using the cached report."`
 	} `cmd:"" help:"Show each account's health, remaining quota and login, cached for status_cache_ttl."`
 	Doctor struct{} `cmd:"" help:"Check local prerequisites without changing them."`
@@ -126,6 +130,7 @@ type App struct {
 	Terminal *bool
 	// report, when set, receives the accounts an exec used (for MCP).
 	report     *execReport
+	rexLaunch  map[string]any
 	acpSignals chan os.Signal
 	acpContext context.Context
 	acpDir     string
@@ -169,7 +174,7 @@ func normalize(args []string) []string {
 	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "jobs": true, "rex": true, "headless": true, "council": true, "critic": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
-		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" || v == "--stop-at" || v == "--tag" {
+		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" || v == "--stop-at" || v == "--tag" || v == "--client-request-id" || v == "--machine" {
 			i++
 			continue
 		}
@@ -257,11 +262,23 @@ parsedVersion:
 	if c.JSON && c.Plain {
 		return a.fail(2, "choose --json or --plain")
 	}
+	base := strings.Fields(ctx.Command())
+	if c.ClientRequestID != nil || c.Machine != nil {
+		exec := len(base) > 0 && base[0] == "exec"
+		rexRun := len(base) > 1 && base[0] == "rex" && base[1] == "run"
+		if c.Version || (!exec && !rexRun) {
+			return a.fail(2, "--client-request-id and --machine require exec or rex run")
+		}
+		if c.ClientRequestID != nil && !validRequestID.MatchString(*c.ClientRequestID) {
+			return a.fail(2, "clientRequestId must be 1-128 characters from [A-Za-z0-9._:-]")
+		}
+		if msg := machineError(c.Machine); msg != "" {
+			return a.fail(1, msg)
+		}
+	}
 	if c.Version {
 		return a.emit(c, map[string]string{"version": Version}, []string{Version})
 	}
-	command := ctx.Command()
-	base := strings.Fields(command)
 	if len(base) == 0 {
 		return a.fail(2, "a command or task is required; use sb --help")
 	}
@@ -279,7 +296,6 @@ parsedVersion:
 		_, _ = p.Parse([]string{"--help"})
 		return 0
 	}
-	background := context.Background()
 	if name == "schema" {
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
@@ -489,6 +505,16 @@ parsedVersion:
 			return a.fail(2, err.Error())
 		}
 	}
+	if c.ClientRequestID != nil && !c.DryRun {
+		return a.once(c, "exec", []string{c.Run.Task, conf.Pin}, func(app *App) int {
+			return app.route(c, conf, s, statePath, headless)
+		})
+	}
+	return a.route(c, conf, s, statePath, headless)
+}
+
+func (a *App) route(c CLI, conf config.Config, s state.State, statePath string, headless bool) int {
+	background := context.Background()
 	conf.StopAt = stopAt(c)
 	logged := false
 	defer func() {
