@@ -73,9 +73,11 @@ type CLI struct {
 	Help struct {
 		Agent bool `help:"Print the agent guide."`
 	} `cmd:"" help:"Show top-level help or the agent guide."`
-	Schema   struct{} `cmd:"" help:"Describe actual commands and output contracts."`
-	ACP      struct{} `cmd:"" help:"Run an ACP agent over stdio."`
-	MCP      struct{} `cmd:"" help:"Run a stdio MCP server exposing switchboard tools for grokbot and other agents."`
+	Schema struct{} `cmd:"" help:"Describe actual commands and output contracts."`
+	ACP    struct{} `cmd:"" help:"Run an ACP agent over stdio."`
+	MCP    struct {
+		Action *string `arg:"" optional:"" help:"Use check to verify configuration and the MCP handshake offline."`
+	} `cmd:"" help:"Serve MCP over stdio or run mcp check."`
 	Classify struct {
 		Task string `arg:"" help:"Task to classify without launching."`
 	} `cmd:"" help:"Calibrate routing; may send task text to Jev."`
@@ -287,6 +289,15 @@ parsedVersion:
 		return a.serveACP(c)
 	}
 	if name == "mcp" {
+		if c.MCP.Action != nil && *c.MCP.Action != "check" {
+			return a.fail(2, "usage: sb mcp [check]")
+		}
+		if _, err := a.loadConfig(c); err != nil {
+			return a.fail(2, err.Error())
+		}
+		if c.MCP.Action != nil {
+			return a.checkMCP(c)
+		}
 		return a.serveMCP(c)
 	}
 	if name == "feedback" || name == "tune" {
