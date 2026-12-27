@@ -18,6 +18,9 @@ sb --account claude/personal exec 'implement the parser'
 sb headless codex --cwd /path/to/repo --prompt-file task.md --yes
 # Preview the translated command; nothing runs.
 sb --dry-run --no-log headless claude --prompt-file task.md
+
+# Build and review in the same workspace. Stop on approval or after two rounds.
+sb critic --lead codex --critic claude --prompt-file task.md --max-rounds 2 --json
 # Preview a family command's profile pin (sb flags go before the family name).
 sb --dry-run --no-log claude personal
 # Launch the claude CLI on a pinned profile, passing it the args after `--`.

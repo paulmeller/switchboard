@@ -84,8 +84,7 @@ func (a *App) headless(c CLI, accountFlag bool) int {
 	if h.PromptFile == "" {
 		return a.fail(2, "--prompt-file is required (use - for stdin)")
 	}
-	// Antigravity also accepts model labels, which contain spaces.
-	if h.Model != "" && (strings.HasPrefix(h.Model, "-") || strings.ContainsAny(h.Model, "\x00\r\n") || (family != "agy" && !usage.ValidModelID(h.Model))) {
+	if invalidHeadlessModel(family, h.Model) {
 		return a.fail(2, "invalid --model")
 	}
 	conf, err := a.loadConfig(c)
@@ -214,4 +213,9 @@ func headlessContract() map[string]any {
 		"exit":    "the child's status; 2 invalid input or unsupported model; 3 no eligible account",
 		"dry_run": "{dry_run, tool, profile, reason, cwd, command, prompt_via: stdin|argument|prompt-file, prompt_file, approvals_bypassed}; the prompt text is never printed",
 	}
+}
+
+// Antigravity also accepts model labels containing spaces.
+func invalidHeadlessModel(family, model string) bool {
+	return model != "" && (strings.HasPrefix(model, "-") || strings.ContainsAny(model, "\x00\r\n") || (family != "agy" && !usage.ValidModelID(model)))
 }
