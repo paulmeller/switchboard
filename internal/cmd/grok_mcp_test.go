@@ -108,8 +108,8 @@ func TestMCPServe(t *testing.T) {
 			Tools []map[string]any `json:"tools"`
 		} `json:"result"`
 	}
-	if json.Unmarshal([]byte(lines[1]), &listResp) != nil || len(listResp.Result.Tools) != 5 {
-		t.Fatalf("expected 5 MCP tools, got %s", lines[1])
+	if json.Unmarshal([]byte(lines[1]), &listResp) != nil || len(listResp.Result.Tools) != 6 {
+		t.Fatalf("expected 6 MCP tools, got %s", lines[1])
 	}
 	if len(gotArgs) != 2 || gotArgs[0] != "exec" || gotArgs[1] != "implement parser" {
 		t.Fatalf("sb_exec did not run codex exec: %v", gotArgs)

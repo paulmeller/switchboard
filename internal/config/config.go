@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"switchboard/internal/provider"
 	"switchboard/internal/state"
@@ -68,6 +69,34 @@ type Log struct {
 	RedactTask bool  `toml:"redact_task"`
 }
 
+type Webhook struct {
+	URL       string   `toml:"url"`
+	SecretEnv string   `toml:"secret_env"`
+	Timeout   string   `toml:"timeout"`
+	Events    []string `toml:"events"`
+}
+
+func (w Webhook) Validate() error {
+	if w.URL != "" {
+		u, err := url.Parse(w.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || strings.IndexFunc(w.URL, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return errors.New("webhook url must be an HTTP(S) URL without credentials or whitespace")
+		}
+	}
+	if !envName.MatchString(w.SecretEnv) {
+		return errors.New("invalid webhook secret_env")
+	}
+	if d, err := time.ParseDuration(w.Timeout); err != nil || d <= 0 || d > 30*time.Second {
+		return errors.New("webhook timeout must be positive and at most 30s")
+	}
+	for _, e := range w.Events {
+		if e != "finished" && e != "failed" && e != "needs_input" {
+			return errors.New("invalid webhook event")
+		}
+	}
+	return nil
+}
+
 // Rex configures `sb rex`. Every field is optional; env vars override it.
 type Rex struct {
 	Server  string `toml:"server"`
@@ -116,6 +145,7 @@ const (
 )
 
 type Config struct {
+	Webhook               Webhook             `toml:"webhook"`
 	Handoff               Handoff             `toml:"handoff"`
 	Cooldown              Cooldown            `toml:"cooldown"`
 	Rex                   Rex                 `toml:"rex"`
@@ -307,7 +337,7 @@ func (c Config) ParseAccount(s string) (provider.Account, error) {
 }
 
 func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config, error) {
-	c := Config{Handoff: Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h", OutOfCredits: "6h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", StatusCacheTTL: "2m", AccountFloor: 0.5, DifficultyFloor: 0.5}
+	c := Config{Webhook: Webhook{SecretEnv: "SB_WEBHOOK_SECRET", Timeout: "5s"}, Handoff: Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h", OutOfCredits: "6h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", StatusCacheTTL: "2m", AccountFloor: 0.5, DifficultyFloor: 0.5}
 	b, e := os.ReadFile(path)
 	if e == nil {
 		if toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c) != nil {
@@ -367,6 +397,9 @@ func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config
 		if override.Model != "" {
 			c.Classifier.Model = override.Model
 		}
+	}
+	if e = c.Webhook.Validate(); e != nil {
+		return c, e
 	}
 	if e = c.Rex.Validate(); e != nil {
 		return c, e

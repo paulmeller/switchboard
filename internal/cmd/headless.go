@@ -17,6 +17,7 @@ import (
 
 // HeadlessCmd is one set of flags for every tool's unattended mode.
 type HeadlessCmd struct {
+	WebhookFlags
 	Family     string `arg:"" help:"claude, codex, agy or grok."`
 	Profile    string `arg:"" optional:"" help:"Configured profile to pin (default: balance the family)."`
 	CWD        string `name:"cwd" help:"Working directory of the run (default: current)."`
@@ -90,6 +91,9 @@ func (a *App) headless(c CLI, accountFlag bool) int {
 	}
 	conf, err := a.loadConfig(c)
 	if err != nil {
+		return a.fail(2, err.Error())
+	}
+	if err := a.configureWebhook(&conf.Webhook, h.WebhookFlags); err != nil {
 		return a.fail(2, err.Error())
 	}
 	pin := ""

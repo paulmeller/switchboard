@@ -81,6 +81,17 @@ func (a *App) serveMCP(c CLI) int {
 func mcpTools() []map[string]any {
 	return []map[string]any{
 		{
+			"name":        "sb_jobs",
+			"description": "List local exec, headless and Rex job states, newest first.",
+			"annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+			"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+				"updated_since": map[string]any{"type": "string", "format": "date-time", "description": "Exclusive RFC3339 lower bound"},
+				"repo":          map[string]any{"type": "string"},
+				"state":         map[string]any{"type": "string"},
+				"limit":         map[string]any{"type": "integer", "minimum": 1},
+			}},
+		},
+		{
 			"name":        "sb_route",
 			"description": "Dry-run route a coding task to the best flat-rate AI subscription (Claude, Codex, Antigravity) without launching.",
 			"inputSchema": map[string]any{
@@ -160,6 +171,30 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 		args = append(args, "--no-log")
 	}
 	switch call.Name {
+	case "sb_jobs":
+		args = append(args, "--json", "jobs")
+		invalid := map[string]any{"code": -32602, "message": "invalid job filters"}
+		for key, v := range call.Arguments {
+			switch key {
+			case "limit":
+				n, ok := v.(float64)
+				if !ok || int(n) <= 0 || float64(int(n)) != n {
+					return nil, invalid
+				}
+				args = append(args, fmt.Sprintf("--limit=%d", int(n)))
+			case "updated_since", "repo", "state":
+				s, ok := v.(string)
+				if !ok {
+					return nil, invalid
+				}
+				if key == "updated_since" {
+					key = "updated-since"
+				}
+				args = append(args, "--"+key+"="+s)
+			default:
+				return nil, invalid
+			}
+		}
 	case "sb_route":
 		task, ok1 := str("task")
 		acct, ok2 := str("account")
@@ -171,6 +206,9 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 		}
 		args = append(args, "--dry-run", "--json", "run", "--", task)
 	case "sb_exec":
+		if c.DryRun {
+			args = append(args, "--dry-run")
+		}
 		task, ok1 := str("task")
 		acct, ok2 := str("account")
 		if !ok1 || !ok2 || task == "" {
@@ -200,6 +238,9 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 		return nil, map[string]any{"code": -32602, "message": "unknown tool"}
 	}
 	code := sub.Run(args)
+	if call.Name == "sb_jobs" && code == 2 {
+		return nil, map[string]any{"code": -32602, "message": "invalid job filters or configuration"}
+	}
 	text := out.String()
 	if text == "" {
 		text = diag.String()

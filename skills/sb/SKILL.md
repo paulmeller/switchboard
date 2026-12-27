@@ -149,3 +149,14 @@ most 16 nonempty strings, each at most 256 bytes, without NUL or newlines.
 Usage `burn=` is the binding window's percentage points per hour; `stop=` is
 its estimated Sydney time at the exhaustion threshold. Insufficient history or
 an estimate after reset gives `n/a`; Grok has no burn estimate.
+
+## Monitor jobs
+
+Use `sb jobs --json --state needs_input --limit 20` or the read-only MCP tool
+`sb_jobs`. Filter by `repo`, `state`, positive `limit` and an exclusive RFC3339
+`updated_since` (`--updated-since` in the CLI). Polling only reads local state.
+Detached Rex jobs stay running until `sb rex reap` settles them.
+
+To receive completion callbacks, set `SB_WEBHOOK_URL` and supply the signing key
+through `SB_WEBHOOK_SECRET` in the process that finishes the job, including
+`rex reap`. Never put the key in arguments or config. Dry runs send nothing.
