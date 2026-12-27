@@ -412,6 +412,14 @@ func Run(path string, args, env []string) (int, error) {
 }
 
 func Launch(s Spec, args []string, home string, env []string, dry bool, run Runner) (int, error) {
+	if !dry && (s.Tool == "agy" || s.Tool == "grok") && s.Home != "" {
+		defer syscall.Umask(syscall.Umask(0o077))
+	}
+	return LaunchWithCurrentMask(s, args, home, env, dry, run)
+}
+
+// LaunchWithCurrentMask lets parallel callers set the process-wide umask once.
+func LaunchWithCurrentMask(s Spec, args []string, home string, env []string, dry bool, run Runner) (int, error) {
 	a := s.Account
 	mapped, err := Env(s, home, env)
 	if err != nil {
@@ -435,9 +443,6 @@ func Launch(s Spec, args []string, home string, env []string, dry bool, run Runn
 		if err = os.MkdirAll(CodexHome(s, home), 0o700); err != nil {
 			return 1, errors.New("cannot create Codex home")
 		}
-	}
-	if (a.Tool == "agy" || a.Tool == "grok") && s.Home != "" {
-		defer syscall.Umask(syscall.Umask(0o077))
 	}
 	if run == nil {
 		run = Run

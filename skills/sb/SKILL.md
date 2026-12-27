@@ -13,11 +13,16 @@ sb --dry-run --no-log exec 'implement the parser'
 # Pin a headless routed run to one account.
 sb --account claude/personal exec 'implement the parser'
 # Unattended run of one family with the same flags for every tool. --yes adds
-# the bypass flags; omit it unless that is intended. Without it a tool may still
-# write files, and a refused action may exit 0.
+# the bypass flags; omit it unless that is intended. Without it agy runs with
+# --mode plan over any default mode. Codex needs a git repository unless
+# --yes or default_args skips the check (else exit 2 even in --dry-run).
+# Tools may still write files, and a refused action may exit 0.
 sb headless codex --cwd /path/to/repo --prompt-file task.md --yes
 # Preview the translated command; nothing runs.
 sb --dry-run --no-log headless claude --prompt-file task.md
+
+# Build and review in the same workspace. Stop on approval or after two rounds.
+sb critic --lead codex --critic claude --prompt-file task.md --max-rounds 2 --json
 # Preview a family command's profile pin (sb flags go before the family name).
 sb --dry-run --no-log claude personal
 # Launch the claude CLI on a pinned profile, passing it the args after `--`.
@@ -159,3 +164,28 @@ most 16 nonempty strings, each at most 256 bytes, without NUL or newlines.
 Usage `burn=` is the binding window's percentage points per hour; `stop=` is
 its estimated Sydney time at the exhaustion threshold. Insufficient history or
 an estimate after reset gives `n/a`; Grok has no burn estimate.
+
+## Monitor jobs
+
+Use `sb jobs --json --state needs_input --limit 20` or the read-only MCP tool
+`sb_jobs`. Filter by `repo`, `state`, positive `limit` and an exclusive RFC3339
+`updated_since` (`--updated-since` in the CLI). Polling only reads local state.
+Detached Rex jobs stay running until `sb rex reap` settles them.
+
+To receive completion callbacks, set `SB_WEBHOOK_URL` and supply the signing key
+through `SB_WEBHOOK_SECRET` in the process that finishes the job, including
+`rex reap`. Never put the key in arguments or config. Dry runs send nothing.
+
+## Compare replies with `sb council`
+
+```sh
+sb --dry-run council 'Review the diff'
+sb --json council --members codex/work,agy --schema review.json --prompt-file task.md
+```
+
+The default members are claude, codex and agy. They run concurrently in
+the same working directory, so avoid conflicting edits. Only scratch files
+are cleaned up. Use `--timeout` to change the 2m per-member limit. Check
+each member's `status` in request order even on exit 0, which needs only one
+success. For `schema_invalid`, inspect `schema_errors`. Validation supports
+the JSON Schema subset documented in the README.

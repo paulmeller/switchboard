@@ -27,7 +27,7 @@ import (
 	"github.com/alecthomas/kong"
 )
 
-const Version = "0.1.11"
+const Version = "0.1.12"
 
 type Launch struct {
 	Args []string `arg:"" optional:"" sep:"none" help:"Optional configured profile (e.g. work, personal, or custom), then tool arguments (use --)."`
@@ -77,9 +77,11 @@ type CLI struct {
 	Help struct {
 		Agent bool `help:"Print the agent guide."`
 	} `cmd:"" help:"Show top-level help or the agent guide."`
-	Schema   struct{} `cmd:"" help:"Describe actual commands and output contracts."`
-	ACP      struct{} `cmd:"" help:"Run an ACP agent over stdio."`
-	MCP      struct{} `cmd:"" help:"Run a stdio MCP server exposing switchboard tools for grokbot and other agents."`
+	Schema struct{} `cmd:"" help:"Describe actual commands and output contracts."`
+	ACP    struct{} `cmd:"" help:"Run an ACP agent over stdio."`
+	MCP    struct {
+		Action *string `arg:"" optional:"" help:"Use check to verify configuration and the MCP handshake offline."`
+	} `cmd:"" help:"Serve MCP over stdio or run mcp check."`
 	Classify struct {
 		Task string `arg:"" help:"Task to classify without launching."`
 	} `cmd:"" help:"Calibrate routing; may send task text to Jev."`
@@ -92,9 +94,13 @@ type CLI struct {
 	Run  struct {
 		Task string `arg:"" help:"Task prompt (quote as one argument)."`
 	} `cmd:"" help:"Route a task and exec the selected tool."`
+	Jobs JobsCmd `cmd:"" help:"List recorded exec, headless and Rex jobs without contacting providers."`
 	Exec struct {
+		WebhookFlags
 		Task string `arg:"" help:"Task prompt to run non-interactively on the selected CLI."`
 	} `cmd:"" help:"Route a task and run the selected CLI in headless/print mode; on a limit hit, hand off to the next account ([handoff])."`
+	Council  CouncilCmd  `cmd:"" help:"Run one prompt in parallel across tools and compare replies."`
+	Critic   CriticCmd   `cmd:"" help:"Build and review locally for up to two rounds."`
 	Headless HeadlessCmd `cmd:"" help:"Run a prompt file unattended on claude, codex, agy or grok with one set of flags; --dry-run prints the translated command."`
 	Cooldown struct {
 		Account  string        `arg:"" help:"tool/profile"`
@@ -165,7 +171,7 @@ func (a *App) fail(code int, msg string) int {
 }
 
 func normalize(args []string) []string {
-	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "rex": true, "headless": true}
+	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "jobs": true, "rex": true, "headless": true, "council": true, "critic": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" || v == "--stop-at" || v == "--tag" || v == "--client-request-id" || v == "--machine" {
@@ -294,7 +300,7 @@ parsedVersion:
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row; claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
 			"burn": "binding-window percentage points per hour over the current cycle, with at least five minutes of samples in the last hour; stop is null if after reset", "entry_keys": map[string]string{"burn_pct_per_hour": "number|null", "burn_window": "weekly|five_hour|null", "reaches_stop_at": "RFC3339 Australia/Sydney|null", "tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "blocked_reason": "out_of_credits|usage_limit|rate_limit|null; the source's own account state", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok agent stdio x.ai/billing (cached claude_usage_cache_ttl); unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
-		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "guardrails_contract": guardrailsContract(), "headless_contract": headlessContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
+		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "guardrails_contract": guardrailsContract(), "jobs_contract": jobsContract(), "council_contract": councilContract(), "headless_contract": headlessContract(), "critic_contract": criticContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "acp" {
 		if c.DryRun {
@@ -303,6 +309,15 @@ parsedVersion:
 		return a.serveACP(c)
 	}
 	if name == "mcp" {
+		if c.MCP.Action != nil && *c.MCP.Action != "check" {
+			return a.fail(2, "usage: sb mcp [check]")
+		}
+		if _, err := a.loadConfig(c); err != nil {
+			return a.fail(2, err.Error())
+		}
+		if c.MCP.Action != nil {
+			return a.checkMCP(c)
+		}
 		return a.serveMCP(c)
 	}
 	if name == "feedback" || name == "tune" {
@@ -319,6 +334,9 @@ parsedVersion:
 			}
 		}
 		return a.localReport(c, name)
+	}
+	if name == "jobs" {
+		return a.listJobs(c)
 	}
 	if name == "pick" {
 		return a.pickAccount(c)
@@ -426,12 +444,21 @@ parsedVersion:
 		}
 		return a.launchFamily(c, name, explicit)
 	}
-	if name == "headless" {
+	if name == "critic" {
+		return a.critic(c)
+	}
+	if name == "headless" || name == "council" {
 		explicit := false
 		for _, step := range ctx.Path {
 			if step.Flag != nil && step.Flag.Name == "account" && !step.Resolved {
 				explicit = true
 			}
+		}
+		if name == "council" {
+			if explicit {
+				return a.fail(2, "use --members instead of --account")
+			}
+			return a.council(c)
 		}
 		return a.headless(c, explicit)
 	}
@@ -472,6 +499,11 @@ parsedVersion:
 	conf, e := a.loadConfig(c)
 	if e != nil {
 		return a.fail(2, e.Error())
+	}
+	if headless {
+		if err := a.configureWebhook(&conf.Webhook, c.Exec.WebhookFlags); err != nil {
+			return a.fail(2, err.Error())
+		}
 	}
 	if c.ClientRequestID != nil && !c.DryRun {
 		return a.once(c, "exec", []string{c.Run.Task, conf.Pin}, func(app *App) int {

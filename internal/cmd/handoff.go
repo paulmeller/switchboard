@@ -34,7 +34,7 @@ type handoffStep struct {
 // limit, continues it on the next eligible one. The exit status is always the
 // last child's. h is nil for sb exec; for sb headless it supplies the prompt and
 // per-tool argv, and keeps the job within its family.
-func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, order []string, pick provider.Account, h *headlessJob) int {
+func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, order []string, pick provider.Account, h *headlessJob) (code int) {
 	// An interrupt or termination of sb ends the job; it must not start another.
 	parent := context.Background()
 	if a.acpContext != nil {
@@ -58,6 +58,11 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 	if h != nil {
 		app.childDir = h.options.CWD
 	}
+	var last runResult
+	if a.acpContext == nil {
+		app.Env = a.childEnv(conf.Webhook)
+		defer a.track(c, conf.Webhook, app.childDir, &code, &last)()
+	}
 	for n := 0; ; n++ {
 		tried[pick.ID()] = true
 		args := provider.HeadlessArgs(pick, prompt)
@@ -65,6 +70,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			args, app.In = h.command(pick.Tool, prompt)
 		}
 		run, err := app.launchAndLog(c, conf, d, conf.Registry.Spec(pick), args, true)
+		last = run
 		if err != nil {
 			return a.fail(launchCode(err), err.Error())
 		}
@@ -124,6 +130,11 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			}
 			a.fail(run.code, fmt.Sprintf("handoff stopped: no eligible account to continue from %s%s; exit status %d", pick.ID(), note, run.code))
 			return run.code
+		}
+		if h != nil {
+			if err := checkGitDir(conf.Registry.Spec(next), h.options); err != nil {
+				return a.fail(2, err.Error())
+			}
 		}
 		reset, detail := "", run.limit.kind
 		if !run.limit.reset.IsZero() {

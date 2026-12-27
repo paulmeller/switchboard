@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,7 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"switchboard/internal/config"
 	"switchboard/internal/decision"
+	"switchboard/internal/jobs"
 	"switchboard/internal/provider"
 	"switchboard/internal/rex"
 )
@@ -20,6 +24,7 @@ import (
 // RexCmd is the Kong source of truth for `sb rex`.
 type RexCmd struct {
 	Run struct {
+		WebhookFlags
 		Repo       string        `required:"" help:"Repo slug (lowercase, [a-z0-9-]); names the one Rex session."`
 		Job        string        `required:"" help:"Job name, the Rex window label ([a-z0-9._-]; home is reserved)."`
 		Cwd        string        `help:"Working directory for the window (default: current directory)."`
@@ -29,6 +34,7 @@ type RexCmd struct {
 		Cmd        []string      `arg:"" optional:"" passthrough:"" sep:"none" help:"Command after --: one argument is a shell snippet, several are quoted."`
 	} `cmd:"" help:"Run a command as a named window in the repo's Rex session; tee to the job log."`
 	Reap struct {
+		WebhookFlags
 		FailedTTL time.Duration `help:"Close failed windows older than this." default:"24h"`
 	} `cmd:"" help:"Settle running jobs, close ok windows and expired failed windows."`
 	Ls struct {
@@ -70,6 +76,7 @@ func (a *App) rexFail(err error) int {
 }
 
 type rexCtx struct {
+	hook    config.Webhook
 	api     rex.API
 	st      rex.Store
 	logRoot string
@@ -103,7 +110,13 @@ func (a *App) rexCtx(c CLI) (rexCtx, error) {
 	}
 	path := pick("SB_REX_STATE", conf.Rex.State, filepath.Join(a.Home, ".local", "state", "switchboard", "rex-sessions.json"))
 	root := pick("SB_REX_LOG_ROOT", conf.Rex.LogRoot, filepath.Join(a.Home, "rex-logs"))
-	return rexCtx{rex.Client{Bin: bin, Server: server, Env: a.Env}, rex.Store{Path: path, Server: server}, root, server}, nil
+	hook := conf.Webhook
+	flags := c.Rex.Run.WebhookFlags
+	if flags.WebhookSecretEnv == "" {
+		flags = c.Rex.Reap.WebhookFlags
+	}
+	hook.SecretEnv = cmp.Or(flags.WebhookSecretEnv, hook.SecretEnv)
+	return rexCtx{hook: conf.Webhook, api: rex.Client{Bin: bin, Server: server, Env: a.childEnv(hook)}, st: rex.Store{Path: path, Server: server}, logRoot: root, server: server}, nil
 }
 
 func (a *App) rex(c CLI, sub []string) int {
@@ -121,6 +134,9 @@ func (a *App) rex(c CLI, sub []string) int {
 	case "run":
 		return a.rexRun(c, x)
 	case "reap":
+		if err := a.configureWebhook(&x.hook, c.Rex.Reap.WebhookFlags); err != nil {
+			return a.fail(2, err.Error())
+		}
 		if c.DryRun {
 			return a.emit(c, map[string]any{"dry_run": true, "server": a.shownServer(x)}, []string{"would reap tracked jobs on " + a.shownServer(x)})
 		}
@@ -159,10 +175,13 @@ func clampExit(code int) int {
 	return code
 }
 
-func now3339(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+func now3339(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 func (a *App) rexRun(c CLI, x rexCtx) int {
 	r := c.Rex.Run
+	if err := a.configureWebhook(&x.hook, r.WebhookFlags); err != nil {
+		return a.fail(2, err.Error())
+	}
 	argv := r.Cmd
 	if len(argv) > 0 && argv[0] == "--" {
 		argv = argv[1:]
@@ -231,7 +250,7 @@ func (a *App) launchRex(c CLI, x rexCtx, argv []string, cwd, stdin string) int {
 			switch old.State {
 			case "running":
 				return bad("job already running: %s/%s", r.Repo, r.Job)
-			case "failed":
+			case "failed", "needs_input":
 				if ws, err := x.api.Windows(sid); err == nil {
 					for _, w := range ws {
 						if w.ID == old.WindowID {
@@ -277,18 +296,23 @@ func (a *App) launchRex(c CLI, x rexCtx, argv []string, cwd, stdin string) int {
 		}
 	}
 	code, ms := res.Code, finished.Sub(start).Milliseconds()
-	st := "ok"
-	if code != 0 {
-		st = "failed"
-	}
+	st := rexResult(code, logPath)
+	var settled *rex.Job
 	if err := x.st.Update(func(f *rex.File) error {
-		if repo := f.Repos[r.Repo]; repo != nil && repo.Jobs[r.Job] != nil && repo.Jobs[r.Job].WindowID == wid {
-			j := repo.Jobs[r.Job]
+		repo := f.Repos[r.Repo]
+		if repo == nil {
+			return nil
+		}
+		j := repo.Jobs[r.Job]
+		if j != nil && j.WindowID == wid && j.BlockID == bid && j.State == "running" {
+			settled = j
 			j.State, j.ExitCode, j.FinishedAt = st, &code, now3339(finished)
 		}
 		return nil
 	}); err != nil {
 		fmt.Fprintln(a.Err, "sb: "+err.Error())
+	} else if settled != nil {
+		a.notify(x.hook, "rex", jobs.Rex(r.Repo, r.Job, settled))
 	}
 	a.logRexJob(c, r.Repo, r.Job, sid, wid, &code, &ms, argv)
 	fmt.Fprintf(a.Err, "sb rex: %s/%s exit %d (log: %s)\n", r.Repo, r.Job, code, logPath)
@@ -377,13 +401,13 @@ func (a *App) reap(x rexCtx, ttl time.Duration, now time.Time) ([]reapAction, er
 					act.Action = "ok"
 					_ = x.api.CloseWindow(repo.SessionID, j.WindowID)
 				default:
-					act.Action, act.ExitCode = "failed", &res.Code
+					act.Action, act.ExitCode = rexResult(res.Code, j.Log), &res.Code
 				}
 				if res.Status == rex.Exited && res.Code == 0 {
 					zero := 0
 					act.ExitCode = &zero
 				}
-			case "failed":
+			case "failed", "needs_input":
 				t, err := time.Parse(time.RFC3339, j.FinishedAt)
 				if err != nil || now.Sub(t) <= ttl {
 					continue
@@ -399,6 +423,8 @@ func (a *App) reap(x rexCtx, ttl time.Duration, now time.Time) ([]reapAction, er
 	if len(acts) == 0 {
 		return acts, nil
 	}
+	before := f
+	var notifications []jobs.Record
 	err = x.st.Update(func(f *rex.File) error {
 		for _, act := range acts {
 			repo := f.Repos[act.Repo]
@@ -406,15 +432,25 @@ func (a *App) reap(x rexCtx, ttl time.Duration, now time.Time) ([]reapAction, er
 				continue
 			}
 			j := repo.Jobs[act.Job]
+			old := before.Repos[act.Repo].Jobs[act.Job]
+			if j.State != old.State || j.BlockID != old.BlockID {
+				continue
+			}
 			switch act.Action {
 			case "closed":
 				delete(repo.Jobs, act.Job)
 			default:
 				j.State, j.ExitCode, j.FinishedAt = act.Action, act.ExitCode, now3339(now)
+				notifications = append(notifications, jobs.Rex(act.Repo, act.Job, j))
 			}
 		}
 		return nil
 	})
+	if err == nil {
+		for _, record := range notifications {
+			a.notify(x.hook, "rex", record)
+		}
+	}
 	return acts, err
 }
 
@@ -482,7 +518,7 @@ func (a *App) rexLs(c CLI, x rexCtx) int {
 		for _, name := range sortedJobs(repo) {
 			j := repo.Jobs[name]
 			state := j.State
-			if werr == nil && !have[j.WindowID] && (state == "running" || state == "failed") {
+			if werr == nil && !have[j.WindowID] && (state == "running" || state == "failed" || state == "needs_input") {
 				state = "gone"
 			}
 			rows = append(rows, row{slug, repo.SessionID, name, j.WindowID, state, j.ExitCode, age(j.StartedAt, now), j.Log})
@@ -665,4 +701,27 @@ func (a *App) rexFold(c CLI, x rexCtx) int {
 		return a.rexFail(late)
 	}
 	return 0
+}
+
+// Rex appends to a shared log. Only inspect the current run's bounded tail.
+func rexResult(code int, path string) string {
+	if code == 0 {
+		return "ok"
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "failed"
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "failed"
+	}
+	defer f.Close()
+	buf := make([]byte, min(info.Size(), 16384))
+	n, _ := f.ReadAt(buf, info.Size()-int64(len(buf)))
+	tail := buf[:n]
+	if i := bytes.LastIndex(tail, []byte("=== run ")); i >= 0 {
+		tail = tail[i:]
+	}
+	return jobs.Outcome(code, tail)
 }

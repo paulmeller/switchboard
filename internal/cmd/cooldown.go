@@ -67,7 +67,7 @@ func (a *App) launchWatched(conf config.Config, spec provider.Spec, args []strin
 		run = provider.RunACP(a.acpContext, a.acpDir, a.In, out, errOut)
 	}
 	if run == nil && capture {
-		if conf.Cooldown.Auto {
+		if headless || conf.Cooldown.Auto {
 			run = provider.RunTeeIn(a.childDir, a.In, a.Out, a.Err, &outTail, &errTail)
 		} else {
 			run = provider.RunWithContext(context.Background(), a.childDir, a.In, a.Out, a.Err)

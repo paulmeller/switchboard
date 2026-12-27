@@ -16,7 +16,7 @@ type Job struct {
 	StartedAt  string `json:"started_at"`
 	FinishedAt string `json:"finished_at,omitempty"`
 	ExitCode   *int   `json:"exit_code"`
-	State      string `json:"state"` // running|ok|failed|closed
+	State      string `json:"state"` // running|ok|failed|needs_input|closed
 }
 type Repo struct {
 	SessionID    string          `json:"session_id"`
@@ -49,6 +49,14 @@ func (s Store) Load() (*File, error) {
 		f.Repos = map[string]*Repo{}
 	}
 	for _, r := range f.Repos {
+		if r == nil {
+			return nil, errors.New("invalid rex repo")
+		}
+		for _, j := range r.Jobs {
+			if j == nil {
+				return nil, errors.New("invalid rex job")
+			}
+		}
 		if r.Jobs == nil {
 			r.Jobs = map[string]*Job{}
 		}
