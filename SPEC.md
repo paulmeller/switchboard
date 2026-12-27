@@ -206,12 +206,17 @@ UTF-8 of at most 1 MiB.
 | --- | --- | --- |
 | claude | `claude -p [--dangerously-skip-permissions] [--model M]` | stdin |
 | codex | `codex exec --cd DIR [--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check] [-m M] -` | stdin |
-| agy | `agy --disable-slash-commands [--dangerously-skip-permissions] [--model M] --print PROMPT` | argument, at most 100 KiB |
+| agy | `agy --disable-slash-commands [--dangerously-skip-permissions \| --mode plan] [--model M] --print PROMPT` | argument, at most 100 KiB |
 | grok | `grok --cwd DIR [--always-approve] [-m M] --prompt-file FILE` | file (`--single=PROMPT` for stdin and handoffs) |
 
-Bracketed bypass flags are passed only with `--yes`; without it each tool keeps
-its own approval policy and settings. That is not a read-only mode: a tool may
-still write (agy does in print mode), and a refused action may exit 0.
+Bracketed bypass flags are passed only with `--yes`. Without it agy gets
+`--mode plan` instead (print mode otherwise writes without asking; plan mode
+denies writes and commands, `--sandbox` does not), replacing any `--mode` in
+`default_args`, and the other tools keep their own approval policy and
+settings. That is not a guaranteed read-only mode: settings and `default_args`
+may still allow writes, and a refused action may exit 0. Codex without `--yes`
+in a directory with no `.git` in it or above it is exit 2 before launch (and in
+`--dry-run`), unless `default_args` skips codex's check.
 The child also runs in DIR. Account `default_args` come first. Selection, pins
 (`[profile]` or `--account`), failover within the family, `--stop-at`, `--tag`,
 model validation, decision log (with no task text) and exit codes match the
@@ -455,6 +460,15 @@ status is the command's. Exit codes: 0 ok, 1 failure/ambiguous session labels,
 `type=rex_job`, `family=rex` with repo, job, session_id, window_id, exit_code,
 duration_ms and argv_sha256 only (never command text); readers, tune and feedback
 ignore it. Tests use a fake rex binary only.
+
+## Local MCP connector
+
+`sb mcp` validates config before serving newline-delimited JSON-RPC on stdio.
+All tools declare the four MCP hints. Read-only tools are `sb_route` (dry-run
+with `--no-log`), `sb_status` and `sb_usage`. Writes are `sb_council`, `sb_exec` and
+`sb_cooldown`. Only cooldown is local-only. `sb mcp check [--json]` validates
+config and runs initialize and tools/list in memory without launching CLIs or
+writing state. Exit 0 on success, 1 on failure, 2 for invalid input or config.
 
 ## ACP agent (sb acp)
 

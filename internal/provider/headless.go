@@ -5,7 +5,7 @@ type HeadlessOptions struct {
 	CWD   string // absolute
 	Model string
 	// Yes consents to the tool running actions without asking. Without it no
-	// approval or sandbox bypass flag is passed.
+	// approval or sandbox bypass flag is passed, and agy runs in plan mode.
 	Yes    bool
 	Prompt string
 	// PromptFile is the absolute path Prompt was read from, or "".
@@ -48,6 +48,9 @@ func Headless(tool string, o HeadlessOptions) ([]string, string) {
 		// A prompt starting with "/" must not expand as a slash command.
 		args = []string{"--disable-slash-commands"}
 		add(o.Yes, "--dangerously-skip-permissions")
+		// Print mode writes files without asking; plan mode denies writes and
+		// commands. --sandbox does not (agy 1.5.30).
+		add(!o.Yes, "--mode", "plan")
 		add(model, "--model", o.Model)
 		return append(args, "--print", o.Prompt), PromptArgument
 	case "grok":

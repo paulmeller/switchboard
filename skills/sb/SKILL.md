@@ -13,11 +13,16 @@ sb --dry-run --no-log exec 'implement the parser'
 # Pin a headless routed run to one account.
 sb --account claude/personal exec 'implement the parser'
 # Unattended run of one family with the same flags for every tool. --yes adds
-# the bypass flags; omit it unless that is intended. Without it a tool may still
-# write files, and a refused action may exit 0.
+# the bypass flags; omit it unless that is intended. Without it agy runs with
+# --mode plan over any default mode. Codex needs a git repository unless
+# --yes or default_args skips the check (else exit 2 even in --dry-run).
+# Tools may still write files, and a refused action may exit 0.
 sb headless codex --cwd /path/to/repo --prompt-file task.md --yes
 # Preview the translated command; nothing runs.
 sb --dry-run --no-log headless claude --prompt-file task.md
+
+# Build and review in the same workspace. Stop on approval or after two rounds.
+sb critic --lead codex --critic claude --prompt-file task.md --max-rounds 2 --json
 # Preview a family command's profile pin (sb flags go before the family name).
 sb --dry-run --no-log claude personal
 # Launch the claude CLI on a pinned profile, passing it the args after `--`.

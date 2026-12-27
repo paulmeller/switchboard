@@ -16,6 +16,48 @@ type mcpRequest struct {
 	Params  json.RawMessage `json:"params"`
 }
 
+func (a *App) checkMCP(c CLI) int {
+	var replies bytes.Buffer
+	server := *a
+	server.In = bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"initialize"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+`)
+	server.Out = &replies
+	var init struct {
+		ID     int
+		Result struct {
+			ProtocolVersion string
+			ServerInfo      struct{ Name, Version string }
+		}
+	}
+	var list struct {
+		ID     int
+		Result struct {
+			Tools []struct {
+				Name        string
+				Annotations mcpHints
+			}
+		}
+	}
+	dec := json.NewDecoder(&replies)
+	info := &init.Result.ServerInfo
+	if server.serveMCP(c) != 0 || dec.Decode(&init) != nil || init.ID != 1 ||
+		info.Name != "switchboard" || info.Version == "" || init.Result.ProtocolVersion == "" ||
+		dec.Decode(&list) != nil || list.ID != 2 || len(list.Result.Tools) == 0 {
+		return a.fail(1, "MCP handshake failed")
+	}
+	var tools []map[string]any
+	var names []string
+	for _, tool := range list.Result.Tools {
+		tools = append(tools, map[string]any{"name": tool.Name, "read_only": tool.Annotations.ReadOnly})
+		names = append(names, tool.Name)
+	}
+	return a.emit(c, map[string]any{"ok": true, "server": info.Name, "version": info.Version, "protocol": init.Result.ProtocolVersion, "tools": tools}, []string{
+		fmt.Sprintf("OK %s %s (MCP %s)", info.Name, info.Version, init.Result.ProtocolVersion),
+		"Tools: " + strings.Join(names, ", "),
+	})
+}
+
 func (a *App) serveMCP(c CLI) int {
 	in := a.In
 	if in == nil {
@@ -79,16 +121,25 @@ func (a *App) serveMCP(c CLI) int {
 	return 0
 }
 
+type mcpHints struct {
+	ReadOnly    bool `json:"readOnlyHint"`
+	Destructive bool `json:"destructiveHint"`
+	Idempotent  bool `json:"idempotentHint"`
+	OpenWorld   bool `json:"openWorldHint"`
+}
+
 func mcpTools() []map[string]any {
+	read := mcpHints{ReadOnly: true, Idempotent: true, OpenWorld: true}
 	return []map[string]any{
 		{"name": "sb_council", "description": "Run a prompt in parallel and compare replies, optionally validating against a local JSON Schema.", "inputSchema": map[string]any{
 			"type": "object", "required": []string{"prompt"}, "properties": map[string]any{
 				"prompt": map[string]string{"type": "string"}, "members": map[string]string{"type": "string", "description": "Comma-separated tools or tool/profile targets"},
 				"schema": map[string]string{"type": "string"}, "cwd": map[string]string{"type": "string"}, "timeout": map[string]string{"type": "string", "description": "Per-member duration, e.g. 2m"},
 			},
-		}},
+		}, "annotations": mcpHints{Destructive: true, OpenWorld: true}},
 		{
 			"name":        "sb_route",
+			"annotations": read,
 			"description": "Dry-run route a coding task to the best flat-rate AI subscription (Claude, Codex, Antigravity) without launching.",
 			"inputSchema": map[string]any{
 				"type": "object",
@@ -101,6 +152,7 @@ func mcpTools() []map[string]any {
 		},
 		{
 			"name":        "sb_exec",
+			"annotations": mcpHints{Destructive: true, OpenWorld: true},
 			"description": "Stripe and run a coding task non-interactively on the best available subscription CLI (claude -p, codex exec, agy --print, or grok -p). If that account hits a rate or usage limit mid-task, the job is handed off to the next eligible account with a short briefing (not for pinned accounts). The last content item is JSON naming the account that ran last and the handoff chain.",
 			"inputSchema": map[string]any{
 				"type": "object",
@@ -113,16 +165,19 @@ func mcpTools() []map[string]any {
 		},
 		{
 			"name":        "sb_status",
+			"annotations": read,
 			"description": "Check account health (ok, cooldown, out_of_credits, signed_out, unknown), login status and local cooldowns across all configured AI CLI accounts.",
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
 			"name":        "sb_usage",
+			"annotations": read,
 			"description": "Read normalized quota and remaining headroom across all configured AI CLI accounts.",
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
 			"name":        "sb_cooldown",
+			"annotations": mcpHints{},
 			"description": "Report a rate-limit (429) cooldown for an account so switchboard temporarily routes around it. sb_exec sets cooldowns itself when a CLI reports a limit, so this is only needed for limits seen elsewhere.",
 			"inputSchema": map[string]any{
 				"type": "object",
@@ -163,7 +218,7 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 	if c.Config != "" {
 		args = append(args, "--config", c.Config)
 	}
-	if c.NoLog {
+	if c.NoLog || call.Name == "sb_route" {
 		args = append(args, "--no-log")
 	}
 	switch call.Name {
