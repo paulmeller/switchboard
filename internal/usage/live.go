@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -289,8 +290,12 @@ type Codex struct {
 }
 
 func (s Codex) Read(ctx context.Context, _, profile string) (Data, error) {
-	home := provider.CodexHome(s.Registry.Spec(provider.Account{Tool: "codex", Profile: profile}), s.Home)
-	raw, err := s.Runner.Read(ctx, CodexLimits, mappedEnv(s.Env, "CODEX_HOME", home, ""))
+	spec := s.Registry.Spec(provider.Account{Tool: "codex", Profile: profile})
+	env, err := provider.Env(spec, s.Home, withoutClaudeCredentials(s.Env))
+	if err != nil {
+		return Data{}, err
+	}
+	raw, err := s.Runner.Read(ctx, CodexLimits, env)
 	if err != nil {
 		return Data{}, err
 	}
@@ -397,7 +402,14 @@ func (s Claude) Read(ctx context.Context, _, profile string) (Data, error) {
 			snap, hasSnap = got, true
 		}
 	}
-	env := mappedEnv(s.Env, "CLAUDE_CONFIG_DIR", dir, spec.TokenEnv)
+	// Usage reads the account's sign-in directory, also for accounts that launch
+	// with a token, so map it as a config_dir account.
+	signedIn := spec
+	signedIn.ConfigDir = dir
+	env, err := provider.Env(signedIn, s.Home, s.Env)
+	if err != nil {
+		return Data{}, err
+	}
 	notice := "quota unavailable; set config_dir for live Claude /usage"
 	var failure error
 	switch {
@@ -470,27 +482,13 @@ func claudeLogin(raw []byte) (*bool, error) {
 	return v.LoggedIn, nil
 }
 
-func mappedEnv(env []string, key, value string, extraStrip ...string) []string {
-	strip := map[string]bool{
-		key:                       true,
-		"CLAUDE_CODE_OAUTH_TOKEN": true,
-		"ANTHROPIC_API_KEY":       true,
-		"CLAUDE_OAUTH_TOKEN_1":    true,
-		"CLAUDE_OAUTH_TOKEN_2":    true,
-	}
-	for _, s := range extraStrip {
-		if s != "" {
-			strip[s] = true
-		}
-	}
-	out := []string{}
-	for _, v := range env {
+// withoutClaudeCredentials keeps Claude secrets out of another tool's usage
+// probe. It only removes; the tool's variables come from provider.Env.
+func withoutClaudeCredentials(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(v string) bool {
 		k, _, _ := strings.Cut(v, "=")
-		if !strip[k] {
-			out = append(out, v)
-		}
-	}
-	return append(out, key+"="+value)
+		return k == "CLAUDE_CODE_OAUTH_TOKEN" || k == "ANTHROPIC_API_KEY" || k == "CLAUDE_OAUTH_TOKEN_1" || k == "CLAUDE_OAUTH_TOKEN_2"
+	})
 }
 
 var (
@@ -613,16 +611,9 @@ func loadGrokCache(path string, ttl time.Duration, now time.Time) (Data, bool) {
 }
 
 func (s Grok) Read(ctx context.Context, _, profile string) (Data, error) {
-	env := s.Env
-	if s.Registry != nil {
-		spec := s.Registry.Spec(provider.Account{Tool: "grok", Profile: profile})
-		if spec.Home != "" {
-			mapped, err := provider.Env(spec, s.Home, s.Env)
-			if err != nil {
-				return Data{}, errGrokUnavailable
-			}
-			env = mapped
-		}
+	env, err := provider.Env(s.Registry.Spec(provider.Account{Tool: "grok", Profile: profile}), s.Home, s.Env)
+	if err != nil {
+		return Data{}, errGrokUnavailable
 	}
 	now := time.Now()
 	path := ""

@@ -214,13 +214,9 @@ func GrokHome(s Spec, home string) string {
 	return ExpandHome(s.Home, home)
 }
 
-func isolateHome(values map[string]string, tool, profile, home string) {
-	if tool == "agy" && values["AGY_REAL_HOME"] == "" {
-		values["AGY_REAL_HOME"] = values["HOME"]
-		if values["AGY_REAL_HOME"] == "" {
-			values["AGY_REAL_HOME"] = home
-		}
-	}
+// isolateHome points HOME and the XDG directories at profile. It sets no
+// tool-specific variables; those belong in that tool's mapper.
+func isolateHome(values map[string]string, profile string) {
 	values["HOME"] = profile
 	values["XDG_CONFIG_HOME"] = filepath.Join(profile, ".config")
 	values["XDG_DATA_HOME"] = filepath.Join(profile, ".local", "share")
@@ -262,6 +258,17 @@ func CodexHome(s Spec, home string) string {
 	return Home(home, s.Profile)
 }
 
+// envMappers holds the one environment mapper of each tool. A mapper changes
+// only its own tool's variables (and HOME/XDG when isolating that account).
+var envMappers = map[string]func(map[string]string, Spec, string) error{
+	"claude": claudeEnv,
+	"codex":  codexEnv,
+	"agy":    agyEnv,
+	"grok":   grokEnv,
+}
+
+// Env is the account's child environment. Launch, status, usage and model
+// listing all build it here.
 func Env(s Spec, home string, env []string) ([]string, error) {
 	a := s.Account
 	if !a.Valid() {
@@ -274,46 +281,8 @@ func Env(s Spec, home string, env []string) ([]string, error) {
 			values[k] = x
 		}
 	}
-	if a.Tool == "claude" {
-		if s.ConfigDir != "" {
-			values["CLAUDE_CONFIG_DIR"] = ClaudeDir(s, home)
-			for _, k := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_OAUTH_TOKEN_1", "CLAUDE_OAUTH_TOKEN_2"} {
-				delete(values, k)
-			}
-			if s.TokenEnv != "" {
-				delete(values, s.TokenEnv)
-			}
-		} else {
-			key := s.TokenEnv
-			if key == "" {
-				switch a.Profile {
-				case "work":
-					key = "CLAUDE_OAUTH_TOKEN_1"
-				case "personal":
-					key = "CLAUDE_OAUTH_TOKEN_2"
-				}
-			}
-			if key == "" {
-				return nil, fmt.Errorf("Claude credentials missing; set config_dir or token_env for claude/%s in [[tool_accounts]]", a.Profile)
-			}
-			if values[key] == "" {
-				return nil, fmt.Errorf("Claude credentials missing; set config_dir for claude/%s in [[tool_accounts]] or export %s", a.Profile, key)
-			}
-			values["CLAUDE_CODE_OAUTH_TOKEN"] = values[key]
-			delete(values, "ANTHROPIC_API_KEY")
-			delete(values, "CLAUDE_CONFIG_DIR")
-		}
-	} else if a.Tool == "agy" {
-		if s.Home != "" {
-			// Mirror the isolated-profile launcher: agy derives all state from HOME/XDG.
-			isolateHome(values, "agy", AgyHome(s, home), home)
-		}
-	} else if a.Tool == "grok" {
-		if s.Home != "" {
-			isolateHome(values, "grok", GrokHome(s, home), home)
-		}
-	} else {
-		values["CODEX_HOME"] = CodexHome(s, home)
+	if err := envMappers[a.Tool](values, s, home); err != nil {
+		return nil, err
 	}
 	values["SB_ACTIVE_ACCOUNT"] = a.ID()
 	out := make([]string, 0, len(values))
@@ -322,6 +291,66 @@ func Env(s Spec, home string, env []string) ([]string, error) {
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+func claudeEnv(values map[string]string, s Spec, home string) error {
+	if s.ConfigDir != "" {
+		values["CLAUDE_CONFIG_DIR"] = ClaudeDir(s, home)
+		for _, k := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_OAUTH_TOKEN_1", "CLAUDE_OAUTH_TOKEN_2"} {
+			delete(values, k)
+		}
+		if s.TokenEnv != "" {
+			delete(values, s.TokenEnv)
+		}
+		return nil
+	}
+	key := s.TokenEnv
+	if key == "" {
+		switch s.Profile {
+		case "work":
+			key = "CLAUDE_OAUTH_TOKEN_1"
+		case "personal":
+			key = "CLAUDE_OAUTH_TOKEN_2"
+		}
+	}
+	if key == "" {
+		return fmt.Errorf("Claude credentials missing; set config_dir or token_env for claude/%s in [[tool_accounts]]", s.Profile)
+	}
+	if values[key] == "" {
+		return fmt.Errorf("Claude credentials missing; set config_dir for claude/%s in [[tool_accounts]] or export %s", s.Profile, key)
+	}
+	values["CLAUDE_CODE_OAUTH_TOKEN"] = values[key]
+	delete(values, "ANTHROPIC_API_KEY")
+	delete(values, "CLAUDE_CONFIG_DIR")
+	return nil
+}
+
+func codexEnv(values map[string]string, s Spec, home string) error {
+	values["CODEX_HOME"] = CodexHome(s, home)
+	return nil
+}
+
+// agyEnv mirrors the isolated-profile launcher: agy derives all state from
+// HOME/XDG, and AGY_REAL_HOME keeps the original HOME.
+func agyEnv(values map[string]string, s Spec, home string) error {
+	if s.Home == "" {
+		return nil
+	}
+	if values["AGY_REAL_HOME"] == "" {
+		values["AGY_REAL_HOME"] = values["HOME"]
+		if values["AGY_REAL_HOME"] == "" {
+			values["AGY_REAL_HOME"] = home
+		}
+	}
+	isolateHome(values, AgyHome(s, home))
+	return nil
+}
+
+func grokEnv(values map[string]string, s Spec, home string) error {
+	if s.Home != "" {
+		isolateHome(values, GrokHome(s, home))
+	}
+	return nil
 }
 
 type Runner func(string, []string, []string) (int, error)
