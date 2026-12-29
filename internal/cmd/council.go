@@ -160,6 +160,13 @@ func (a App) councilSelector(c CLI, conf config.Config, members []councilMember)
 		a.UsageSource = usage.Unsupported{}
 		ttl, _ := time.ParseDuration(conf.StatusCacheTTL)
 		snap, ok := loadStatusCache(filepath.Join(a.stateDir(), statusCacheFile), conf.Registry, ttl, time.Now())
+		// --stop-at needs a reading; the preview may only use cached ones.
+		if conf.StopAt != nil {
+			if ok {
+				a.UsageSource = previewCache{snap}
+			}
+			a.diagnostic(stopAtPreview)
+		}
 		for i, s := range conf.Registry {
 			// Without a fresh snapshot, show a provisional pick using local constraints.
 			yes := true

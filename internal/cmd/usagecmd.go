@@ -13,6 +13,9 @@ import (
 	"switchboard/internal/usage"
 )
 
+// usageTimeout is the per-row limit of sb usage and of --stop-at selection.
+const usageTimeout = 5 * time.Second
+
 // usageReport reads usage once and renders its text lines. A non-nil error is a
 // local state problem (exit 2).
 func (a *App) usageReport(ctx context.Context, c CLI, conf config.Config) (usage.Report, []string, int, error) {
@@ -27,7 +30,7 @@ func (a *App) usageReport(ctx context.Context, c CLI, conf config.Config) (usage
 	code := 0
 	statuses := []provider.Status{}
 	if a.UsageSource != nil {
-		r, code = usage.Collect(ctx, source, reg, 5*time.Second, time.Now())
+		r, code = usage.Collect(ctx, source, reg, usageTimeout, time.Now())
 	} else {
 		probed := make(chan []provider.Status, 1)
 		go func() { probed <- a.probeConcurrently(ctx, reg) }()

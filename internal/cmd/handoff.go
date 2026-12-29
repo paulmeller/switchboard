@@ -200,11 +200,12 @@ func (a *App) nextAccount(ctx context.Context, c CLI, conf config.Config, famili
 		rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
 		// The Codex primary rule covers handoff targets too. Separately, the
 		// families passed in omit Codex once this job has hit a Codex limit.
-		pick, _, _ := picker.Pick(conf.Registry, []string{family}, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
+		pick, _, candidates := picker.Pick(conf.Registry, []string{family}, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop, conf.StopAt != nil)
+		a.reportStopAt(conf, candidates, []string{family})
 		if pick.Valid() {
 			return pick, false, nil
 		}
-		held = held || (family == "codex" && codexNote(conf, statuses, s, now) != "")
+		held = held || (family == "codex" && codexNote(conf, statuses, s, now, candidates) != "")
 	}
 	return provider.Account{}, held, nil
 }

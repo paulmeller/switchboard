@@ -72,10 +72,9 @@ with it, follow `SPEC.md` and tell Paul. File paths here start at the repo root.
 29 Dec 2026). Skip it on routed runs; refuse on pinned runs. This reverses an
 earlier choice (around 14 Dec).
 
-**Known gap:** the code, `SPEC.md`, `README.md` and the sb guide still say warn
-and proceed (`internal/cmd/stopat.go`). A separate PR with the fix is **approved
-for preparation only**; merging it needs Paul's go. This skill alone is not
-licence to change the code or the contract: ask Paul first.
+It applies to every `--stop-at` path, with no exemption by provider or account
+type (`internal/picker/picker.go`, `internal/cmd/stopat.go`). One known window
+counts as known.
 
 ## Follow-ups
 
@@ -91,7 +90,7 @@ decide each from the principles alone (hide the last column).
 | --- | --- |
 | Hop to a second Codex account when the first hits a limit? | No unless opted in (PR #15) |
 | Headless agy without `--yes`: its default print mode? | No, pass `--mode plan` (PR #30) |
-| `--stop-at` with unknown usage: launch on that account? | No: skip if routed, refuse if pinned (Paul, 29 Dec 2026). Replaces warn and proceed (PR #28), which the code still does |
+| `--stop-at` with unknown usage: launch on that account? | No: skip if routed, refuse if pinned (Paul, 29 Dec 2026). Replaces warn and proceed (PR #28) |
 | Keep an implicit `claude/plain` account? | No, named profiles only (PR #18) |
 
 ## How to change

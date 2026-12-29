@@ -22,8 +22,10 @@ echo diagnostic >&2
 exit 7
 `
 	r.app.Env = append(r.app.Env, "HOME="+r.home)
-	if err := os.WriteFile(filepath.Join(strings.TrimPrefix(r.app.Env[0], "PATH="), "codex"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
+	for _, tool := range []string{"codex", "claude"} {
+		if err := os.WriteFile(filepath.Join(strings.TrimPrefix(r.app.Env[0], "PATH="), tool), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return r
 }

@@ -473,6 +473,13 @@ Use `--client-request-id=build:42` on `sb exec` or `sb rex run`, or pass
 `._:-`. Retries wait for an active run and replay its output and exit code.
 A detached Rex retry returns the original launch. A conflicting request exits
 2. If the earlier run left an unfinished record, sb exits 1 without relaunching.
+One refusal is not replayed: if `--stop-at` refused before anything launched and
+an account's usage was unknown (even if others were over the limit), a retry
+with the same ID reads usage again. That retry must pass `--stop-at` at the
+refused value or lower; without it, or with a higher one, sb exits 2, launches
+nothing and keeps the record. A lower value that is refused the same way becomes
+the new cap. MCP `sb_exec` cannot pass `--stop-at`, so retry from the CLI. Once a
+run launches, its result is what replays.
 
 Use `--machine=NAME` (MCP `machine`) to require `local`, the OS hostname or
 its short name, ignoring case. Empty means local. Remote dispatch is unavailable,
@@ -527,8 +534,17 @@ sb usage --watch --interval 5m --alert-at 90    # until Ctrl-C
 
 - `--stop-at` checks the higher of the weekly and 5-hour windows before a launch
   and replaces `usage_exhausted_pct` for that run. A pinned account over the
-  threshold is refused. Nothing left exits `3`. **Unknown usage proceeds with a
-  warning.** A job already running is not stopped.
+  threshold is refused. Nothing left exits `3`. A job already running is not
+  stopped.
+- **Unknown usage does not launch under `--stop-at`:** an account with neither
+  window known is skipped, or refused if pinned. This includes any account whose
+  usage sb cannot read, such as a Claude account with no `config_dir` (other than
+  `work`/`personal`) and no statusline snapshot, or a Grok plan that is not
+  billed weekly. Check with `sb usage`; drop `--stop-at` to run such an account.
+  Each usage read gets at least the 5 seconds `sb usage` allows (2 without the
+  flag for Codex; Claude, Antigravity and Grok keep their longer limits).
+  `council` and `critic` dry runs read only cached usage, so run
+  `sb status --refresh` first.
 - `--tag` reads the account's usage before and after each run (a few extra
   seconds). The change is account-wide, so parallel work counts too, and
   whole-percent sources show small runs as 0. Only tag, account, times, exit code
