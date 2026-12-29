@@ -159,6 +159,10 @@ on Intel. The client starts the server, so you don't need launchd.
 ```
 
 For a custom config, use `"args": ["--config", "/absolute/path/config.toml", "mcp"]`.
+
+Tool arguments are strict: an unknown or misspelt name, a wrong type or a `null`
+value returns JSON-RPC error `-32602` and launches nothing. Leave an optional
+argument out instead of sending `null`.
 Make sure the connector's PATH also includes the provider CLIs you use.
 
 Check the config and handshake offline, or probe stdio directly.

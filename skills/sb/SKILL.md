@@ -183,6 +183,10 @@ Use `sb jobs --json --state needs_input --limit 20` or the read-only MCP tool
 `updated_since` (`--updated-since` in the CLI). Polling only reads local state.
 Detached Rex jobs stay running until `sb rex reap` settles them.
 
+All MCP tools take only their declared arguments, with the declared types. An
+unknown name, wrong type or `null` value is error `-32602` and launches nothing;
+omit optional arguments instead.
+
 To receive completion callbacks, set `SB_WEBHOOK_URL` and supply the signing key
 through `SB_WEBHOOK_SECRET` in the process that finishes the job, including
 `rex reap`. Never put the key in arguments or config. Dry runs send nothing.

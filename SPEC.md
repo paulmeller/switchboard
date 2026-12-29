@@ -504,6 +504,12 @@ with `--no-log`), `sb_status`, `sb_usage` and `sb_jobs`. Writes are `sb_council`
 config and runs initialize and tools/list in memory without launching CLIs or
 writing state. Exit 0 on success, 1 on failure, 2 for invalid input or config.
 
+Tool arguments must match the tool's `inputSchema`. An undeclared or differently
+cased name, a wrong type, an explicit `null` or a missing required argument is
+error `-32602` and launches nothing. `arguments` itself may be omitted or `null`
+when nothing is required. A line that is not valid JSON gets error `-32700` with
+a null `id`. Stdout carries only JSON-RPC; child output stays in the tool result.
+
 ## ACP agent (sb acp)
 
 `sb acp` serves newline-delimited JSON-RPC 2.0 over stdio as an ACP agent.

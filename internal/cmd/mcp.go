@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 )
 
@@ -132,7 +133,7 @@ func mcpTools() []map[string]any {
 	read := mcpHints{ReadOnly: true, Idempotent: true, OpenWorld: true}
 	return []map[string]any{
 		{"name": "sb_council", "description": "Run a prompt in parallel and compare replies, optionally validating against a local JSON Schema.", "inputSchema": map[string]any{
-			"type": "object", "required": []string{"prompt"}, "properties": map[string]any{
+			"type": "object", "additionalProperties": false, "required": []string{"prompt"}, "properties": map[string]any{
 				"prompt": map[string]string{"type": "string"}, "members": map[string]string{"type": "string", "description": "Comma-separated tools or tool/profile targets"},
 				"schema": map[string]string{"type": "string"}, "cwd": map[string]string{"type": "string"}, "timeout": map[string]string{"type": "string", "description": "Per-member duration, e.g. 2m"},
 			},
@@ -153,7 +154,7 @@ func mcpTools() []map[string]any {
 			"annotations": read,
 			"description": "Dry-run route a coding task to the best flat-rate AI subscription (Claude, Codex, Antigravity) without launching.",
 			"inputSchema": map[string]any{
-				"type": "object",
+				"type": "object", "additionalProperties": false,
 				"properties": map[string]any{
 					"task":    map[string]any{"type": "string", "description": "Task prompt to route"},
 					"account": map[string]any{"type": "string", "description": "Optional tool/profile pin"},
@@ -166,7 +167,7 @@ func mcpTools() []map[string]any {
 			"annotations": mcpHints{Destructive: true, OpenWorld: true},
 			"description": "Stripe and run a coding task non-interactively on the best available subscription CLI (claude -p, codex exec, agy --print, or grok -p). If that account hits a rate or usage limit mid-task, the job is handed off to the next eligible account with a short briefing (not for pinned accounts). The last content item is JSON naming the account that ran last and the handoff chain.",
 			"inputSchema": map[string]any{
-				"type": "object",
+				"type": "object", "additionalProperties": false,
 				"properties": map[string]any{
 					"clientRequestId": map[string]any{"type": "string", "pattern": validRequestID.String()},
 					"machine":         map[string]any{"type": "string", "description": "Local hostname, short name or local"},
@@ -180,20 +181,20 @@ func mcpTools() []map[string]any {
 			"name":        "sb_status",
 			"annotations": read,
 			"description": "Check account health (ok, cooldown, out_of_credits, signed_out, unknown), login status and local cooldowns across all configured AI CLI accounts.",
-			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+			"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{}},
 		},
 		{
 			"name":        "sb_usage",
 			"annotations": read,
 			"description": "Read normalized quota and remaining headroom across all configured AI CLI accounts.",
-			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+			"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{}},
 		},
 		{
 			"name":        "sb_cooldown",
 			"annotations": mcpHints{},
 			"description": "Report a rate-limit (429) cooldown for an account so switchboard temporarily routes around it. sb_exec sets cooldowns itself when a CLI reports a limit, so this is only needed for limits seen elsewhere.",
 			"inputSchema": map[string]any{
-				"type": "object",
+				"type": "object", "additionalProperties": false,
 				"properties": map[string]any{
 					"account":  map[string]any{"type": "string", "description": "Account id (e.g. codex/work)"},
 					"duration": map[string]any{"type": "string", "description": "Cooldown duration (e.g. 1h, 30m)"},
@@ -204,21 +205,73 @@ func mcpTools() []map[string]any {
 	}
 }
 
+// One struct per tool, matching its inputSchema. A pointer tells an omitted
+// argument from an empty one where the CLI treats them differently.
+type (
+	mcpNoArgs      struct{}
+	mcpCouncilArgs struct {
+		Prompt  string `json:"prompt"`
+		Members string `json:"members"`
+		Schema  string `json:"schema"`
+		CWD     string `json:"cwd"`
+		Timeout string `json:"timeout"`
+	}
+	mcpJobsArgs struct {
+		UpdatedSince *string `json:"updated_since"`
+		Repo         *string `json:"repo"`
+		State        *string `json:"state"`
+		// JSON Schema counts 2.0 as an integer, so decoding into int would not do.
+		Limit *float64 `json:"limit"`
+	}
+	mcpRouteArgs struct {
+		Task    string `json:"task"`
+		Account string `json:"account"`
+	}
+	mcpExecArgs struct {
+		Task            string  `json:"task"`
+		Account         string  `json:"account"`
+		ClientRequestID *string `json:"clientRequestId"`
+		Machine         string  `json:"machine"`
+	}
+	mcpCooldownArgs struct {
+		Account  string `json:"account"`
+		Duration string `json:"duration"`
+	}
+)
+
+// decodeArgs fills the struct dst points to from a call's arguments. Names must
+// equal a json tag (encoding/json alone ignores case) and null is not a value,
+// so a misspelt or mistyped account pin is never silently dropped.
+func decodeArgs(raw json.RawMessage, dst any) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	known := map[string]bool{}
+	for t, i := reflect.TypeOf(dst).Elem(), 0; i < t.NumField(); i++ {
+		known[t.Field(i).Tag.Get("json")] = true
+	}
+	for name, value := range fields {
+		if !known[name] || string(value) == "null" {
+			return false
+		}
+	}
+	return json.Unmarshal(raw, dst) == nil
+}
+
 func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 	var call struct {
-		Name      string         `json:"name"`
-		Arguments map[string]any `json:"arguments"`
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
 	}
 	if json.Unmarshal(raw, &call) != nil {
 		return nil, map[string]any{"code": -32602, "message": "invalid params"}
 	}
-	str := func(k string) (string, bool) {
-		v, exists := call.Arguments[k]
-		if !exists || v == nil {
-			return "", true
-		}
-		s, ok := v.(string)
-		return s, ok
+	invalid := func(msg string) (any, map[string]any) {
+		return nil, map[string]any{"code": -32602, "message": msg}
 	}
 	var out, diag bytes.Buffer
 	sub := *a
@@ -236,33 +289,31 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 	}
 	switch call.Name {
 	case "sb_jobs":
+		var in mcpJobsArgs
+		if !decodeArgs(call.Arguments, &in) {
+			return invalid("invalid job filters")
+		}
 		args = append(args, "--json", "jobs")
-		invalid := map[string]any{"code": -32602, "message": "invalid job filters"}
-		for key, v := range call.Arguments {
-			switch key {
-			case "limit":
-				n, ok := v.(float64)
-				if !ok || int(n) <= 0 || float64(int(n)) != n {
-					return nil, invalid
-				}
-				args = append(args, fmt.Sprintf("--limit=%d", int(n)))
-			case "updated_since", "repo", "state":
-				s, ok := v.(string)
-				if !ok {
-					return nil, invalid
-				}
-				if key == "updated_since" {
-					key = "updated-since"
-				}
-				args = append(args, "--"+key+"="+s)
-			default:
-				return nil, invalid
+		if in.Limit != nil {
+			n := int(*in.Limit)
+			if n <= 0 || float64(n) != *in.Limit {
+				return invalid("invalid job filters")
 			}
+			args = append(args, fmt.Sprintf("--limit=%d", n))
+		}
+		if in.UpdatedSince != nil {
+			args = append(args, "--updated-since="+*in.UpdatedSince)
+		}
+		if in.Repo != nil {
+			args = append(args, "--repo="+*in.Repo)
+		}
+		if in.State != nil {
+			args = append(args, "--state="+*in.State)
 		}
 	case "sb_council":
-		prompt, ok := str("prompt")
-		if !ok || strings.TrimSpace(prompt) == "" {
-			return nil, map[string]any{"code": -32602, "message": "invalid params"}
+		var in mcpCouncilArgs
+		if !decodeArgs(call.Arguments, &in) || strings.TrimSpace(in.Prompt) == "" {
+			return invalid("invalid params")
 		}
 		if c.DryRun {
 			args = append(args, "--dry-run")
@@ -271,71 +322,61 @@ func (a *App) callMCPTool(c CLI, raw json.RawMessage) (any, map[string]any) {
 			args = append(args, "--no-model-check")
 		}
 		args = append(args, "--json", "council", "--prompt-file=-")
-		sub.In = strings.NewReader(prompt)
-		for _, key := range []string{"members", "schema", "cwd", "timeout"} {
-			v, ok := str(key)
-			if !ok {
-				return nil, map[string]any{"code": -32602, "message": "invalid params"}
-			}
-			if v != "" {
-				args = append(args, "--"+key+"="+v)
+		sub.In = strings.NewReader(in.Prompt)
+		for _, flag := range [][2]string{{"members", in.Members}, {"schema", in.Schema}, {"cwd", in.CWD}, {"timeout", in.Timeout}} {
+			if flag[1] != "" {
+				args = append(args, "--"+flag[0]+"="+flag[1])
 			}
 		}
 	case "sb_route":
-		task, ok1 := str("task")
-		acct, ok2 := str("account")
-		if !ok1 || !ok2 || task == "" {
-			return nil, map[string]any{"code": -32602, "message": "invalid params"}
+		var in mcpRouteArgs
+		if !decodeArgs(call.Arguments, &in) || in.Task == "" {
+			return invalid("invalid params")
 		}
-		if acct != "" {
-			args = append(args, "--account="+acct)
+		if in.Account != "" {
+			args = append(args, "--account="+in.Account)
 		}
-		args = append(args, "--dry-run", "--json", "run", "--", task)
+		args = append(args, "--dry-run", "--json", "run", "--", in.Task)
 	case "sb_exec":
+		var in mcpExecArgs
+		if !decodeArgs(call.Arguments, &in) || in.Task == "" {
+			return invalid("invalid params")
+		}
 		if c.DryRun {
 			args = append(args, "--dry-run")
 		}
-		task, ok1 := str("task")
-		acct, ok2 := str("account")
-		if !ok1 || !ok2 || task == "" {
-			return nil, map[string]any{"code": -32602, "message": "invalid params"}
+		if in.Account != "" {
+			args = append(args, "--account="+in.Account)
 		}
-		if acct != "" {
-			args = append(args, "--account="+acct)
-		}
-		if v, present := call.Arguments["clientRequestId"]; present {
-			id, ok := v.(string)
-			if !ok || !validRequestID.MatchString(id) {
-				return nil, map[string]any{"code": -32602, "message": "invalid clientRequestId"}
+		if id := in.ClientRequestID; id != nil {
+			if !validRequestID.MatchString(*id) {
+				return invalid("invalid clientRequestId")
 			}
-			args = append(args, "--client-request-id="+id)
+			args = append(args, "--client-request-id="+*id)
 		}
-		if v, present := call.Arguments["machine"]; present {
-			machine, ok := v.(string)
-			if !ok {
-				return nil, map[string]any{"code": -32602, "message": "invalid machine"}
-			}
-			args = append(args, "--machine="+machine)
+		// An empty machine means local, the same as none.
+		if in.Machine != "" {
+			args = append(args, "--machine="+in.Machine)
 		}
-		args = append(args, "exec", "--", task)
+		args = append(args, "exec", "--", in.Task)
 		sub.report = &execReport{Handoffs: []handoffStep{}}
-	case "sb_status":
-		args = append(args, "--json", "status")
-	case "sb_usage":
-		args = append(args, "--json", "usage")
+	case "sb_status", "sb_usage":
+		if !decodeArgs(call.Arguments, &mcpNoArgs{}) {
+			return invalid("invalid params")
+		}
+		args = append(args, "--json", strings.TrimPrefix(call.Name, "sb_"))
 	case "sb_cooldown":
-		acct, ok1 := str("account")
-		dur, ok2 := str("duration")
-		if !ok1 || !ok2 || acct == "" {
-			return nil, map[string]any{"code": -32602, "message": "invalid params"}
+		var in mcpCooldownArgs
+		if !decodeArgs(call.Arguments, &in) || in.Account == "" {
+			return invalid("invalid params")
 		}
 		args = append(args, "--json", "cooldown")
-		if dur != "" {
-			args = append(args, "--duration="+dur)
+		if in.Duration != "" {
+			args = append(args, "--duration="+in.Duration)
 		}
-		args = append(args, "--", acct)
+		args = append(args, "--", in.Account)
 	default:
-		return nil, map[string]any{"code": -32602, "message": "unknown tool"}
+		return invalid("unknown tool")
 	}
 	code := sub.Run(args)
 	if call.Name == "sb_jobs" && code == 2 {
