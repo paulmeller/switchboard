@@ -146,7 +146,7 @@ func TestCache(t *testing.T) {
 	src := &fakeSource{value: 20}
 	rows := []usage.Row{{Tool: "codex", Profile: "work", Extra: map[string]any{}}}
 	fetch := func(at time.Time, write bool) []usage.Row {
-		return Cached(context.Background(), src, path, rows, time.Minute, time.Millisecond, at, write)
+		return Cached(context.Background(), src, path, rows, time.Minute, time.Millisecond, at, write, false)
 	}
 	fetch(now, true)
 	info, e := os.Stat(path)
@@ -176,7 +176,7 @@ func TestCache(t *testing.T) {
 	if got[0].WeeklyUsedPct != nil || got[0].CheckedAt != at(7*time.Minute) {
 		t.Fatal("too stale")
 	}
-	got = Cached(context.Background(), src, filepath.Join(t.TempDir(), "missing"), rows, time.Minute, time.Millisecond, now, false)
+	got = Cached(context.Background(), src, filepath.Join(t.TempDir(), "missing"), rows, time.Minute, time.Millisecond, now, false, false)
 	if got[0].WeeklyUsedPct != nil || got[0].CheckedAt != at(0) {
 		t.Fatal("failure unknown")
 	}

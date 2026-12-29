@@ -473,6 +473,10 @@ Use `--client-request-id=build:42` on `sb exec` or `sb rex run`, or pass
 `._:-`. Retries wait for an active run and replay its output and exit code.
 A detached Rex retry returns the original launch. A conflicting request exits
 2. If the earlier run left an unfinished record, sb exits 1 without relaunching.
+One refusal is not replayed: if `--stop-at` refused before anything launched and
+an account's usage was unknown (even if others were over the limit), a retry
+with the same ID reads usage again. It follows the retry's own flags, so keep
+`--stop-at` on it. Once a run launches, its result is what replays.
 
 Use `--machine=NAME` (MCP `machine`) to require `local`, the OS hostname or
 its short name, ignoring case. Empty means local. Remote dispatch is unavailable,
@@ -534,6 +538,8 @@ sb usage --watch --interval 5m --alert-at 90    # until Ctrl-C
   usage sb cannot read, such as a Claude account with no `config_dir` (other than
   `work`/`personal`) and no statusline snapshot, or a Grok plan that is not
   billed weekly. Check with `sb usage`; drop `--stop-at` to run such an account.
+  Each usage read gets at least the 5 seconds `sb usage` allows (2 without the
+  flag for Codex; Claude, Antigravity and Grok keep their longer limits).
   `council` and `critic` dry runs read only cached usage, so run
   `sb status --refresh` first.
 - `--tag` reads the account's usage before and after each run (a few extra

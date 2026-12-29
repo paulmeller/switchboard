@@ -137,7 +137,7 @@ func (a *App) selectFamily(c CLI, conf config.Config, family, pin string) (provi
 	none := provider.Account{}
 	if pin != "" {
 		pick, _ := reg.Parse(pin)
-		if msg := a.stopAtPinned(c, conf, pick); msg != "" {
+		if msg, _ := a.stopAtPinned(c, conf, pick); msg != "" {
 			return none, "", 3, errors.New(msg)
 		}
 		return pick, "pinned account; usage selection bypassed", 0, nil
@@ -221,7 +221,14 @@ func (a *App) selectionUsage(ctx context.Context, c CLI, conf config.Config, sta
 		src = a.liveUsage(c, conf)
 	}
 	ttl, _ := time.ParseDuration(conf.UsageCacheTTL)
-	return picker.Cached(ctx, src, filepath.Join(filepath.Dir(statePath), "usage-cache.json"), needed, ttl, 2*time.Second, now, !c.DryRun)
+	// Selection is quick by default: unread usage stays eligible. --stop-at
+	// refuses it, so there a read gets as long as sb usage allows. Sources that
+	// need longer raise either limit themselves.
+	timeout := 2 * time.Second
+	if conf.StopAt != nil {
+		timeout = usageTimeout
+	}
+	return picker.Cached(ctx, src, filepath.Join(filepath.Dir(statePath), "usage-cache.json"), needed, ttl, timeout, now, !c.DryRun, conf.StopAt != nil)
 }
 
 func (a *App) liveUsage(c CLI, conf config.Config) usage.Sources {

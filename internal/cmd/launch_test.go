@@ -193,7 +193,7 @@ func TestExplicitFamilyCacheTTL(t *testing.T) {
 			home := t.TempDir()
 			path := filepath.Join(filepath.Dir(state.Path(home, "")), "usage-cache.json")
 			now := time.Now()
-			picker.Cached(context.Background(), headroomSource{}, path, []usage.Row{{Tool: "codex", Profile: "work"}, {Tool: "codex", Profile: "personal"}}, time.Hour, time.Second, now, true)
+			picker.Cached(context.Background(), headroomSource{}, path, []usage.Row{{Tool: "codex", Profile: "work"}, {Tool: "codex", Profile: "personal"}}, time.Hour, time.Second, now, true, false)
 			before, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)

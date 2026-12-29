@@ -24,8 +24,9 @@ type cachedRow struct {
 }
 
 // Cached collects only needed rows. Failed fetches may use entries up to TTL+5m old.
-// Persistence is best effort; dry selections pass write=false.
-func Cached(ctx context.Context, source usage.Source, path string, rows []usage.Row, ttl, timeout time.Duration, now time.Time, write bool) []usage.Row {
+// Persistence is best effort; dry selections pass write=false. needKnown
+// (--stop-at) reads again instead of reusing a fresh entry with no quota in it.
+func Cached(ctx context.Context, source usage.Source, path string, rows []usage.Row, ttl, timeout time.Duration, now time.Time, write, needKnown bool) []usage.Row {
 	entries := []cachedRow{}
 	if b, e := os.ReadFile(path); e == nil {
 		if json.Unmarshal(b, &entries) != nil {
@@ -52,7 +53,7 @@ func Cached(ctx context.Context, source usage.Source, path string, rows []usage.
 			r.CheckedAt = e.At.UTC().Format(time.RFC3339)
 			return r
 		}
-		if old != nil && now.Sub(old.At) < ttl {
+		if old != nil && now.Sub(old.At) < ttl && (!needKnown || old.Weekly != nil || old.Five != nil || old.Blocked != nil) {
 			out = append(out, apply(*old))
 			continue
 		}

@@ -54,10 +54,11 @@ func stopAt(c CLI) *float64 {
 }
 
 // stopAtPinned checks a pinned account, which selection otherwise never reads.
-// It returns the refusal, or "" to proceed. Unknown usage is refused.
-func (a *App) stopAtPinned(c CLI, conf config.Config, pick provider.Account) string {
+// It returns the refusal, or "" to proceed. Unknown usage is refused, and
+// unknown reports that this was the reason.
+func (a *App) stopAtPinned(c CLI, conf config.Config, pick provider.Account) (msg string, unknown bool) {
 	if conf.StopAt == nil {
-		return ""
+		return "", false
 	}
 	yes := true
 	statuses := []provider.Status{{Account: pick, LoginOK: &yes}}
@@ -71,11 +72,11 @@ func (a *App) stopAtPinned(c CLI, conf config.Config, pick provider.Account) str
 	}
 	switch {
 	case !known:
-		return fmt.Sprintf("--stop-at %g%%: pinned account %s: usage unknown", *conf.StopAt, pick.ID())
+		return fmt.Sprintf("--stop-at %g%%: pinned account %s: usage unknown", *conf.StopAt, pick.ID()), true
 	case used >= *conf.StopAt:
-		return fmt.Sprintf("--stop-at %g%%: pinned account %s is at %g%%", *conf.StopAt, pick.ID(), used)
+		return fmt.Sprintf("--stop-at %g%%: pinned account %s is at %g%%", *conf.StopAt, pick.ID(), used), false
 	}
-	return ""
+	return "", false
 }
 
 // bindingUsed is the higher known window; a blocked account counts as full.
@@ -112,6 +113,15 @@ func excludedByStopAt(conf config.Config, candidates []picker.Candidate, familie
 	return out
 }
 
+// refusedUnknown reports that --stop-at excluded at least one candidate in
+// families only because its usage is unknown, so a later read may admit it.
+func refusedUnknown(conf config.Config, candidates []picker.Candidate, families []string) bool {
+	return conf.StopAt != nil && slices.ContainsFunc(candidates, func(v picker.Candidate) bool {
+		family, _, _ := strings.Cut(v.Account, "/")
+		return slices.Contains(families, family) && v.Skipped != nil && *v.Skipped == picker.SkipUnknownUsage
+	})
+}
+
 // stopAtNote explains an exit 3 under --stop-at.
 func stopAtNote(conf config.Config, candidates []picker.Candidate, families []string) string {
 	if conf.StopAt == nil {
@@ -142,11 +152,13 @@ func (a *App) stateDir() string {
 
 func guardrailsContract() map[string]any {
 	return map[string]any{
-		"stop_at":     "--stop-at P (0<P<=100, optional %) on claude|codex|agy|grok|run|exec|headless|council|critic: accounts whose binding window is >= P, or whose usage is unknown (neither weekly nor five-hour known), are skipped (pinned accounts are refused), replacing usage_exhausted_pct for the run; exit 3 when none is left",
-		"tag":         "--tag NAME on the same launches appends one record per account run to tags.jsonl; no task text, argv or output",
-		"by_tag":      "sb usage --by-tag [--json]: {schema_version, checked_at, by_tag:[{tag, runs, last_end, accounts:[{account, runs, duration_ms, weekly_delta_pct|null, weekly_measured_runs, five_hour_delta_pct|null, five_hour_measured_runs}]}]}; local state only",
-		"watch":       "sb usage --watch [--interval D>=1s] [--count N] [--alert-at P]: one report per interval (one JSON document per line with --json); alerts on stderr once per crossing; SIGINT, SIGTERM and SIGHUP exit 0",
-		"models":      "sb models <tool> [profile] [--json]: {account, source: live|static|config, source_detail, authoritative, models:[{id, label?, default, hidden}], error}",
-		"model_check": "--model (-m for codex and grok, codex -c model=) is refused with exit 2 only against an authoritative list; --no-model-check skips",
+		"request_id":   "with exec --client-request-id, a --stop-at refusal before any launch with at least one account's usage unknown is not replayed: the same ID reads usage again and uses the retry's flags",
+		"stop_at_read": "--stop-at selection allows each usage read at least the 5s of sb usage (2s otherwise; longer source limits are unchanged) and does not reuse a cached reading with no quota in it",
+		"stop_at":      "--stop-at P (0<P<=100, optional %) on claude|codex|agy|grok|run|exec|headless|council|critic: accounts whose binding window is >= P, or whose usage is unknown (neither weekly nor five-hour known), are skipped (pinned accounts are refused), replacing usage_exhausted_pct for the run; exit 3 when none is left",
+		"tag":          "--tag NAME on the same launches appends one record per account run to tags.jsonl; no task text, argv or output",
+		"by_tag":       "sb usage --by-tag [--json]: {schema_version, checked_at, by_tag:[{tag, runs, last_end, accounts:[{account, runs, duration_ms, weekly_delta_pct|null, weekly_measured_runs, five_hour_delta_pct|null, five_hour_measured_runs}]}]}; local state only",
+		"watch":        "sb usage --watch [--interval D>=1s] [--count N] [--alert-at P]: one report per interval (one JSON document per line with --json); alerts on stderr once per crossing; SIGINT, SIGTERM and SIGHUP exit 0",
+		"models":       "sb models <tool> [profile] [--json]: {account, source: live|static|config, source_detail, authoritative, models:[{id, label?, default, hidden}], error}",
+		"model_check":  "--model (-m for codex and grok, codex -c model=) is refused with exit 2 only against an authoritative list; --no-model-check skips",
 	}
 }

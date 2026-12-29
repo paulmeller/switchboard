@@ -254,6 +254,18 @@ fails, from the Claude and Grok caches, or from a Claude statusline snapshot of
 any age. MCP, ACP and `rex` do not accept the flag. Without `--stop-at`, unknown
 usage stays eligible as described elsewhere.
 
+**Request IDs and `--stop-at`.** `sb exec --client-request-id` does not replay a
+refusal made before any launch when at least one account was excluded only for
+unknown usage (a pinned account with unknown usage, or an unpinned run with
+nothing eligible, even if other accounts were over P). The record keeps the
+request fingerprint in state `unlaunched`, so a different request with that ID
+still exits 2, and the same request runs again under the lock with the retry's
+own flags (`--stop-at` is not part of the fingerprint). Every other outcome is
+kept and replayed: refusals for limits, cooldown or sign-in (including an unread
+account withheld by the Codex primary rule), anything that launched (including a
+child exiting 3 and a handoff that then finds only unknown usage), and
+unfinished records.
+
 **--tag NAME** (`[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}`). Every account run (each
 failover or handoff separately) reads that account's usage live before and after
 and appends to `tags.jsonl` in the state directory (0600, rotated once at 5 MiB):
@@ -377,8 +389,12 @@ honor the CLI flag or positional profile as pins, as described above.
 Normalized quota cache: usage-cache.json beside cooldown state, atomic 0600 with
 0700 parent, no secrets/raw blobs/task text. usage_cache_ttl defaults to "60s",
 nonnegative duration. Fresh covered rows skip collectors. Fetch missing/expired
-eligible rows at two seconds per row; errors/timeouts reuse cache up to TTL+5m,
-otherwise null usage. Cache writes best effort on launch only. Dry-run/classify
+eligible rows at two seconds per row, or five under `--stop-at` (the `sb usage`
+limit; longer source limits below are unchanged, and selection has no overall
+deadline); errors/timeouts reuse cache up to TTL+5m, otherwise null usage.
+Under `--stop-at` a fresh entry with neither window nor a blocked reason (such
+as a login-only fallback) is read again, not reused.
+Cache writes best effort on launch only. Dry-run/classify
 never write cooldown/usage-cache state or create homes; decision logging is the only
 intentional write unless `--no-log`. Task text still goes to configured keyed classifiers.
 Usage stays isolated with 5 + N_agy rows and five seconds per row. Claude rows use 15 seconds and Antigravity rows 20 seconds in both usage and selection, and selection fetches them only when Antigravity is the selected family and only for auto-eligible accounts (pool representatives and unpooled accounts). Ties prefer config order.

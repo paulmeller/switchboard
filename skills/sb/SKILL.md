@@ -44,6 +44,10 @@ Use `--client-request-id=build:42` on `sb exec` or `sb rex run`, or pass
 `._:-`. Retries wait for an active run and replay its output and exit code.
 A detached Rex retry returns the original launch. A conflicting request exits
 2. If the earlier run left an unfinished record, sb exits 1 without relaunching.
+One refusal is not replayed: if `--stop-at` refused before anything launched and
+an account's usage was unknown (even if others were over the limit), a retry
+with the same ID reads usage again. It follows the retry's own flags, so keep
+`--stop-at` on it. Once a run launches, its result is what replays.
 
 Use `--machine=NAME` (MCP `machine`) to require `local`, the OS hostname or
 its short name, ignoring case. Empty means local. Remote dispatch is unavailable,
@@ -132,7 +136,8 @@ sb usage --watch --interval 5m --alert-at 90
 ```
 
 `--stop-at` never launches on unknown usage (neither the weekly nor the 5-hour
-window known): the account is skipped, or refused (exit 3) if pinned. Check
+window known): the account is skipped, or refused (exit 3) if pinned. Usage reads
+get at least as long as `sb usage` gives them. Check
 `sb usage --json`; if usage cannot be read, ask the user before dropping the
 flag. `--model` values
 missing from a live or configured list fail with exit 2 before launch; the Claude
