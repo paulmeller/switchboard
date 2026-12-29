@@ -75,7 +75,7 @@ func (a *App) listJobs(c CLI) int {
 	if q.Limit != nil && *q.Limit <= 0 {
 		return a.fail(2, "--limit must be positive")
 	}
-	x, err := a.rexCtx(c)
+	x, err := a.rexCtx(c, a.loadUnpinnedConfig)
 	if err != nil {
 		return a.rexFail(err)
 	}

@@ -347,7 +347,7 @@ serve:
 						session.history += "Assistant: " + string(writer.output.Bytes()) + "\n"
 					}
 					limit := 8192
-					if conf, err := sub.loadConfig(c); err == nil {
+					if conf, err := sub.loadUnpinnedConfig(c); err == nil {
 						limit = conf.Handoff.BriefingMaxBytes
 					}
 					if len(session.history) > limit {

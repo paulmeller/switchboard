@@ -89,8 +89,8 @@ const rexNoServer = "no Rex server configured; set SB_REX_SERVER or [rex] server
 
 // rexCtx resolves settings: env > [rex] config > built-in default (state and
 // log root only; there is deliberately no default server).
-func (a *App) rexCtx(c CLI) (rexCtx, error) {
-	conf, err := a.loadConfig(c)
+func (a *App) rexCtx(c CLI, load func(CLI) (config.Config, error)) (rexCtx, error) {
+	conf, err := load(c)
 	if err != nil {
 		return rexCtx{}, bad("%s", err.Error())
 	}
@@ -123,7 +123,11 @@ func (a *App) rex(c CLI, sub []string) int {
 	if len(sub) == 0 {
 		return a.fail(2, "rex needs a subcommand; use sb rex --help")
 	}
-	x, err := a.rexCtx(c)
+	load := a.loadUnpinnedConfig
+	if sub[0] == "run" {
+		load = a.loadPinnedConfig // a launch
+	}
+	x, err := a.rexCtx(c, load)
 	if err != nil {
 		return a.rexFail(err)
 	}
@@ -331,7 +335,7 @@ func (a *App) logRexJob(c CLI, repo, job, sid, wid string, code *int, ms *int64,
 	if c.NoLog {
 		return
 	}
-	conf, err := a.loadConfig(c)
+	conf, err := a.loadUnpinnedConfig(c)
 	if err != nil || !conf.Log.Enabled {
 		return
 	}

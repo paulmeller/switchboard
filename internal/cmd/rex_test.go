@@ -451,7 +451,7 @@ func TestRexConfigPrecedence(t *testing.T) {
 	}
 	a := func(extra ...string) (rexCtx, error) {
 		app := App{Home: e.home, Env: append([]string{"XDG_CONFIG_HOME=" + filepath.Join(e.home, "cfg")}, extra...)}
-		return app.rexCtx(CLI{})
+		return app.rexCtx(CLI{}, app.loadUnpinnedConfig)
 	}
 	x, err := a()
 	if err != nil || x.server != "https://cfg.example.test" || x.st.Path != cfgState || x.logRoot != filepath.Join(e.home, "cfglogs") {
