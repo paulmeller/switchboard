@@ -5,9 +5,8 @@ description: Use when making or reviewing a Switchboard (sb) design decision, su
 
 # Switchboard design principles
 
-> **DRAFT for Paul to edit.** Starter principles inferred from the code, docs
-> and merged PRs. The numbered principles are proposed and unconfirmed. Only
-> what is marked "Paul, 29 Dec 2026" is approved.
+> **Approved by Paul on 29 Dec 2026:** this skill and its eight numbered
+> principles. Starter principles inferred from the code, docs and merged PRs.
 
 ## When to use
 
@@ -74,9 +73,9 @@ with it, follow `SPEC.md` and tell Paul. File paths here start at the repo root.
 earlier choice (around 14 Dec).
 
 **Known gap:** the code, `SPEC.md`, `README.md` and the sb guide still say warn
-and proceed (`internal/cmd/stopat.go`). The fix is a separate code change that
-is **not yet approved**. This skill alone is not licence to change the code or
-the contract: ask Paul first.
+and proceed (`internal/cmd/stopat.go`). A separate PR with the fix is **approved
+for preparation only**; merging it needs Paul's go. This skill alone is not
+licence to change the code or the contract: ask Paul first.
 
 ## Follow-ups
 

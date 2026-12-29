@@ -5,9 +5,9 @@ description: Use when deciding whether Switchboard (sb) work is done or worth do
 
 # Switchboard project goals
 
-> **DRAFT for Paul to edit.** Paul accepted the "don't get worse" targets on
-> 29 Dec 2026. Everything marked TBD, and the outcome metrics, are still open.
-> Coverage and test counts are proxies; they do not show that routing or
+> **Approved by Paul on 29 Dec 2026:** this skill, including the "don't get
+> worse" targets. Everything marked TBD, and the outcome metrics, are still
+> open. Coverage and test counts are proxies; they do not show that routing or
 > handoff works well.
 
 The accepted coverage and test-count targets stay at their current levels (hold

@@ -5,7 +5,7 @@ description: Use when a new ask, feature idea or "would it be better if" questio
 
 # Empirical research
 
-> **DRAFT for Paul to edit.**
+> **Approved by Paul on 29 Dec 2026.**
 
 Research does not change product code. Product changes start only after the
 verdict is accepted.
