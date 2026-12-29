@@ -27,7 +27,7 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 	case "grok":
 		argv = c.Grok.Args
 	}
-	conf, err := a.loadConfig(c)
+	conf, err := a.loadPinnedConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
 	}

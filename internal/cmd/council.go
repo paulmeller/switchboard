@@ -190,7 +190,7 @@ func (a App) councilSelector(c CLI, conf config.Config, members []councilMember)
 
 func (a *App) council(c CLI) int {
 	start := time.Now()
-	conf, err := a.loadConfig(c)
+	conf, err := a.loadPinnedConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
 	}

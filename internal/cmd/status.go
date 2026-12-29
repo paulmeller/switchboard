@@ -180,7 +180,7 @@ func (a *App) statusEntries(snapshot statusSnapshot, exhausted float64, now time
 }
 
 func (a *App) statusReport(c CLI) int {
-	conf, err := config.Load(a.configPath(c), "", "")
+	conf, err := a.loadFileConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
 	}

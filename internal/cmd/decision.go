@@ -84,7 +84,7 @@ func (a *App) localReport(c CLI, name string) int {
 		}
 		f.Family, f.Account = target.Family, target.Account
 	}
-	conf, err := a.loadConfig(c)
+	conf, err := a.loadUnpinnedConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
 	}

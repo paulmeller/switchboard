@@ -92,7 +92,7 @@ func (a *App) headless(c CLI, accountFlag bool) int {
 	if invalidHeadlessModel(family, h.Model) {
 		return a.fail(2, "invalid --model")
 	}
-	conf, err := a.loadConfig(c)
+	conf, err := a.loadPinnedConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
 	}
@@ -209,7 +209,7 @@ func shellQuote(s string) string {
 
 // headlessDryRun prints the command that would run, never the prompt's text.
 func (a *App) headlessDryRun(c CLI, job *headlessJob, spec provider.Spec, d decision.Decision, reason string) int {
-	conf, err := a.loadConfig(c)
+	conf, err := a.loadPinnedConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
 	}

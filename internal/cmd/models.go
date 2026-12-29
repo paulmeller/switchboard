@@ -204,7 +204,7 @@ func (a *App) checkModel(c CLI, conf config.Config, spec provider.Spec, args []s
 }
 
 func (a *App) modelsCommand(c CLI) int {
-	conf, err := config.Load(a.configPath(c), "", "")
+	conf, err := a.loadFileConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
 	}

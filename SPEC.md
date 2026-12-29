@@ -391,6 +391,11 @@ minimum still rank above unknown usage. Ties prefer work before personal. Harves
 --account / SB_ACCOUNT / TOML pin are hard pins in that precedence: bypass Jev
 and usage selection, fail exit 3 if unavailable. Explicit family commands only
 honor the CLI flag or positional profile as pins, as described above.
+Commands that neither route nor launch (pick, status, usage, models, doctor,
+jobs, schema, help, tune, feedback, cooldown, login, statusline, mcp startup and
+check, rex ls/reap/close/fold) never validate or apply SB_ACCOUNT. feedback and
+statusline read only an explicit --account flag. classify and dry runs preview
+routing or a launch, so pins apply to them.
 Normalized quota cache: usage-cache.json beside cooldown state, atomic 0600 with
 0700 parent, no secrets/raw blobs/task text. usage_cache_ttl defaults to "60s",
 nonnegative duration. Fresh covered rows skip collectors. Fetch missing/expired
@@ -498,6 +503,8 @@ ignore it. Tests use a fake rex binary only.
 ## Local MCP connector
 
 `sb mcp` validates config before serving newline-delimited JSON-RPC on stdio.
+Startup and `mcp check` ignore account pins; SB_ACCOUNT applies to each routing
+tool call, which fails if it is invalid.
 All tools declare the four MCP hints. Read-only tools are `sb_route` (dry-run
 with `--no-log`), `sb_status`, `sb_usage` and `sb_jobs`. Writes are `sb_council`, `sb_exec` and
 `sb_cooldown`. Only cooldown is local-only. `sb mcp check [--json]` validates

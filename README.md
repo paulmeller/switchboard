@@ -281,7 +281,8 @@ quota_pool = "shared-pool-id"
   `"statusLine": {"type": "command", "command": "sb statusline"}` to the
   account's `settings.json`. Without a resolvable named profile
   (`SB_ACTIVE_ACCOUNT`, matching `CLAUDE_CONFIG_DIR` or an argument) it records
-  nothing and exits 0, so the status line never fails.
+  nothing and exits 0, so the status line never fails. `SB_ACCOUNT` does not
+  select the profile; an explicit `--account claude/<profile>` does.
 - **Antigravity (`agy`)** uses one implicit `agy/personal` until you declare any
   `agy/...` entries. Accounts sharing a `quota_pool` share one allowance:
   automatic selection only ever considers the first configured member, so `sb`
@@ -598,6 +599,10 @@ and the supported names; `--no-model-check` skips that.
 usage in JSON. The minimum is 0–100; unknown usage is eligible only at 0.
 Selection follows routing eligibility and ranking, ignores all pins, and writes
 no state. Exit codes are 0 for a pick, 2 for invalid input, and 3 if none is eligible.
+
+`SB_ACCOUNT` is checked only when `sb` routes or launches (including
+`classify` and dry runs). Commands such as `pick`, `status`, `doctor`, `jobs`
+and `mcp check` work even if it names no account.
 
 ## Automatic cooldowns
 

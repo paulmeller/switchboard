@@ -86,7 +86,7 @@ func (a App) critic(c CLI) int {
 	if info, e := os.Stat(cwd); err != nil || e != nil || !info.IsDir() {
 		return a.fail(2, "--cwd must be an existing directory")
 	}
-	conf, err := a.loadConfig(c)
+	conf, err := a.loadPinnedConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
 	}

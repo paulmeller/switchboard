@@ -315,7 +315,8 @@ parsedVersion:
 		if c.MCP.Action != nil && *c.MCP.Action != "check" {
 			return a.fail(2, "usage: sb mcp [check]")
 		}
-		if _, err := a.loadConfig(c); err != nil {
+		// Startup is not a launch; each routing tool call applies SB_ACCOUNT.
+		if _, err := a.loadUnpinnedConfig(c); err != nil {
 			return a.fail(2, err.Error())
 		}
 		if c.MCP.Action != nil {
@@ -323,19 +324,20 @@ parsedVersion:
 		}
 		return a.serveMCP(c)
 	}
-	if name == "feedback" || name == "tune" {
-		// A routing environment pin is not an explicit feedback correction.
-		if name == "feedback" {
-			explicit := false
-			for _, step := range ctx.Path {
-				if step.Flag != nil && step.Flag.Name == "account" && !step.Resolved {
-					explicit = true
-				}
-			}
-			if !explicit {
-				c.Account = ""
+	// SB_ACCOUNT is a routing pin: only an explicit --account names a feedback
+	// correction or a status line profile.
+	if name == "feedback" || name == "statusline" {
+		explicit := false
+		for _, step := range ctx.Path {
+			if step.Flag != nil && step.Flag.Name == "account" && !step.Resolved {
+				explicit = true
 			}
 		}
+		if !explicit {
+			c.Account = ""
+		}
+	}
+	if name == "feedback" || name == "tune" {
 		return a.localReport(c, name)
 	}
 	if name == "jobs" {
@@ -360,7 +362,7 @@ parsedVersion:
 		return a.statusReport(c)
 	}
 	if name == "doctor" {
-		conf, err := a.loadConfig(c)
+		conf, err := a.loadUnpinnedConfig(c)
 		if err != nil {
 			return a.fail(2, err.Error())
 		}
@@ -499,7 +501,7 @@ parsedVersion:
 	if strings.TrimSpace(c.Run.Task) == "" {
 		return a.fail(2, "task must not be empty")
 	}
-	conf, e := a.loadConfig(c)
+	conf, e := a.loadPinnedConfig(c)
 	if e != nil {
 		return a.fail(2, e.Error())
 	}
@@ -898,17 +900,34 @@ func (a *App) configPath(c CLI) string {
 	return path
 }
 
-// registry loads only the account set; routing pins and classifier overrides
-// are irrelevant to status, usage and cooldown reports.
-func (a *App) registry(c CLI) (provider.Registry, error) {
-	conf, err := config.Load(a.configPath(c), "", "")
-	return conf.Registry, err
+// Account pins (SB_ACCOUNT, --account) belong to routing and launches. Pick the
+// loader by what the command does: only loadPinnedConfig reads them.
+
+// loadFileConfig reads the config file alone, for account reports and pick.
+func (a *App) loadFileConfig(c CLI) (config.Config, error) {
+	return config.Load(a.configPath(c), "", "")
 }
 
-func (a *App) loadConfig(c CLI) (config.Config, error) {
-	return config.Load(a.configPath(c), a.value("SB_ACCOUNT"), c.Account,
+// loadUnpinnedConfig adds the classifier overrides, for the other commands that
+// neither route nor launch.
+func (a *App) loadUnpinnedConfig(c CLI) (config.Config, error) {
+	return a.loadWithPins(c, "", "")
+}
+
+// loadPinnedConfig is for routing and launches: an invalid pin is an error.
+func (a *App) loadPinnedConfig(c CLI) (config.Config, error) {
+	return a.loadWithPins(c, a.value("SB_ACCOUNT"), c.Account)
+}
+
+func (a *App) loadWithPins(c CLI, envPin, flagPin string) (config.Config, error) {
+	return config.Load(a.configPath(c), envPin, flagPin,
 		config.Classifier{Provider: a.value("SB_CLASSIFIER_PROVIDER"), BaseURL: a.value("SB_CLASSIFIER_BASE_URL"), Model: a.value("SB_CLASSIFIER_MODEL")},
 		config.Classifier{Provider: c.ClassifierProvider, BaseURL: c.ClassifierBaseURL, Model: c.ClassifierModel})
+}
+
+func (a *App) registry(c CLI) (provider.Registry, error) {
+	conf, err := a.loadFileConfig(c)
+	return conf.Registry, err
 }
 
 func usedPercent(v *float64) string {

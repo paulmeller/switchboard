@@ -8,7 +8,6 @@ import (
 	"syscall"
 	"time"
 
-	"switchboard/internal/config"
 	"switchboard/internal/usage"
 )
 
@@ -34,7 +33,7 @@ func (a *App) usageCommand(c CLI, intervalSet bool) int {
 	case u.ByTag:
 		return a.byTagReport(c)
 	}
-	conf, err := config.Load(a.configPath(c), "", "")
+	conf, err := a.loadFileConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
 	}

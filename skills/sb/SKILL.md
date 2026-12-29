@@ -78,6 +78,9 @@ Pinning:
   family name, because anything after it goes to the CLI (except a leading
   configured profile, which is the pin).
 - Pinned runs never hand off.
+- Commands that do not route or launch (`pick`, `status`, `usage`, `doctor`,
+  `jobs`, `mcp check` and the like) ignore `SB_ACCOUNT`, so their success does
+  not show that the value is a valid pin.
 
 `sb status` and `sb usage` default to human tables. Never parse their aligned
 spacing or wording: agents and scripts must use `--json` (stable fields) or
