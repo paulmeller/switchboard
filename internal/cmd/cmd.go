@@ -173,8 +173,16 @@ func (a *App) fail(code int, msg string) int {
 	return code
 }
 
-func normalize(args []string) []string {
-	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "jobs": true, "rex": true, "headless": true, "council": true, "critic": true}
+// normalize inserts "run" before a bare task. The command words come from the
+// Kong tree, so a new command cannot be mistaken for a task.
+func normalize(root *kong.Node, args []string) []string {
+	known := map[string]bool{}
+	for _, command := range root.Children {
+		known[command.Name] = true
+		for _, alias := range command.Aliases {
+			known[alias] = true
+		}
+	}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" || v == "--stop-at" || v == "--tag" || v == "--client-request-id" || v == "--machine" {
@@ -258,7 +266,7 @@ parsedVersion:
 	if e != nil {
 		return a.fail(2, "cannot initialize commands")
 	}
-	ctx, e := p.Parse(normalize(args))
+	ctx, e := p.Parse(normalize(p.Model.Node, args))
 	if e != nil {
 		return a.fail(2, "invalid arguments; use sb --help")
 	}

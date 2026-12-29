@@ -449,7 +449,7 @@ write exception: no homes, cooldown or usage-cache writes.
 
 sb feedback <id|last> requires --ok or --family/--account correction. last is the
 most recent decision across retained generations, ignoring feedback. Family is
-claude/codex/agy; account is a valid full launch account and also supplies its family.
+a tool family in the loaded registry (claude/codex/agy/grok); account is a valid full launch account and also supplies its family.
 Corrections must agree; --ok plus conflicting corrections fails exit 2. Missing
 or unknown IDs, empty logs and absent labels fail exit 2 with fixed diagnostics.
 Feedback appends even with --no-log or [log] enabled=false if the target exists.
