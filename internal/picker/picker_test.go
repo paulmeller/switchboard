@@ -58,7 +58,7 @@ func TestRanking(t *testing.T) {
 			for _, a := range provider.Accounts() {
 				statuses = append(statuses, provider.Status{Account: a, LoginOK: ptr(true)})
 			}
-			pick, reason, candidates := Pick(provider.NewRegistry(nil), []string{"codex", "claude"}, statuses, nil, []usage.Row{tc.work, tc.personal}, 95, 10, 6, now, true)
+			pick, reason, candidates := Pick(provider.NewRegistry(nil), []string{"codex", "claude"}, statuses, nil, []usage.Row{tc.work, tc.personal}, 95, 10, 6, now, true, false)
 			if pick.Tool != "codex" || pick.Profile != tc.want || reason != tc.reason {
 				t.Fatalf("got %v (%s), want codex/%s (%s)", pick, reason, tc.want, tc.reason)
 			}
@@ -78,11 +78,11 @@ func TestRanking(t *testing.T) {
 		})
 	}
 	statuses := []provider.Status{{Account: provider.Account{Tool: "claude", Profile: "personal"}, LoginOK: ptr(true)}}
-	p, _, _ := Pick(provider.NewRegistry(nil), []string{"codex", "claude"}, statuses, nil, nil, 95, 10, 6, now, true)
+	p, _, _ := Pick(provider.NewRegistry(nil), []string{"codex", "claude"}, statuses, nil, nil, 95, 10, 6, now, true, false)
 	if p.Tool != "claude" {
 		t.Fatal("family fallback")
 	}
-	p, _, _ = Pick(provider.NewRegistry(nil), []string{"codex", "claude"}, statuses, state.State{"claude/personal": now.Add(time.Hour)}, nil, 95, 10, 6, now, true)
+	p, _, _ = Pick(provider.NewRegistry(nil), []string{"codex", "claude"}, statuses, state.State{"claude/personal": now.Add(time.Hour)}, nil, 95, 10, 6, now, true, false)
 	if p.Valid() {
 		t.Fatal("cooldown must exclude")
 	}
@@ -117,7 +117,7 @@ func TestRankingOverrides(t *testing.T) {
 				{Tool: "codex", Profile: "work", WeeklyUsedPct: ptr(tc.used), WeeklyResetsAt: &reset},
 				{Tool: "codex", Profile: "personal", WeeklyUsedPct: ptr(13.)},
 			}
-			pick, _, _ := Pick(provider.NewRegistry(nil), []string{"codex"}, statuses, nil, rows, tc.cap, tc.minimum, tc.hours, now, true)
+			pick, _, _ := Pick(provider.NewRegistry(nil), []string{"codex"}, statuses, nil, rows, tc.cap, tc.minimum, tc.hours, now, true, false)
 			if pick.Profile != tc.want {
 				t.Fatalf("got %s, want %s", pick.Profile, tc.want)
 			}
@@ -236,7 +236,7 @@ func TestSharedQuotaPools(t *testing.T) {
 		{"unknown representative", signed("agy/work", "agy/second"), []usage.Row{row("second", 0)}, []string{"agy"}, "agy/work"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pick, _, candidates := Pick(reg, tc.order, tc.statuses, nil, tc.rows, 95, 10, 6, now, true)
+			pick, _, candidates := Pick(reg, tc.order, tc.statuses, nil, tc.rows, 95, 10, 6, now, true, false)
 			got := ""
 			if pick.Valid() {
 				got = pick.ID()
@@ -266,7 +266,7 @@ func TestNoFiveHourWindowIsNotPenalised(t *testing.T) {
 		{Tool: "claude", Profile: "work", WeeklyUsedPct: &otherWeekly, FiveHourUsedPct: &otherFive},
 		{Tool: "claude", Profile: "personal", WeeklyUsedPct: &weekly, Extra: map[string]any{"five_hour_window": "none"}},
 	}
-	pick, reason, _ := Pick(reg, []string{"claude"}, statuses, state.State{}, rows, 95, 10, 6, time.Now(), true)
+	pick, reason, _ := Pick(reg, []string{"claude"}, statuses, state.State{}, rows, 95, 10, 6, time.Now(), true, false)
 	if pick.Profile != "personal" || reason != "most headroom: 60% left" {
 		t.Fatal(pick, reason)
 	}
@@ -276,11 +276,11 @@ func TestExhaustedOnlyAccountFallsThrough(t *testing.T) {
 	now := time.Now()
 	statuses := []provider.Status{{Account: provider.Account{Tool: "claude", Profile: "work"}, LoginOK: ptr(true)}, {Account: provider.Account{Tool: "codex", Profile: "work"}, LoginOK: ptr(true)}}
 	rows := []usage.Row{{Tool: "claude", Profile: "work", WeeklyUsedPct: ptr(95.0)}}
-	pick, _, _ := Pick(provider.NewRegistry(nil), []string{"claude", "codex"}, statuses, nil, rows, 95, 10, 6, now, true)
+	pick, _, _ := Pick(provider.NewRegistry(nil), []string{"claude", "codex"}, statuses, nil, rows, 95, 10, 6, now, true, false)
 	if pick.ID() != "codex/work" {
 		t.Fatalf("got %s", pick.ID())
 	}
-	pick, _, _ = Pick(provider.NewRegistry(nil), []string{"claude"}, statuses, nil, rows, 95, 10, 6, now, true)
+	pick, _, _ = Pick(provider.NewRegistry(nil), []string{"claude"}, statuses, nil, rows, 95, 10, 6, now, true, false)
 	if pick.Valid() {
 		t.Fatalf("exhausted account selected: %s", pick.ID())
 	}

@@ -134,6 +134,9 @@ func (a App) critic(c CLI) int {
 			a.UsageSource = cache
 		}
 		a.ModelRunner = offlineModels{}
+		if conf.StopAt != nil {
+			a.diagnostic(stopAtPreview)
+		}
 	}
 	preview := map[string]any{"dry_run": true, "cwd": cwd, "max_rounds": h.MaxRounds, "approvals_bypassed": h.Yes}
 	lines := []string{fmt.Sprintf("dry_run\tcwd=%s\tmax_rounds=%d", cwd, h.MaxRounds)}

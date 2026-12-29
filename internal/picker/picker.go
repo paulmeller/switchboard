@@ -42,6 +42,10 @@ const (
 	skipPoolExhausted = "shared quota pool exhausted"
 )
 
+// SkipUnknownUsage marks an account that needKnown excluded although its usage
+// was read.
+const SkipUnknownUsage = "usage unknown under --stop-at"
+
 // Codex primary: unless hopping is allowed, a limited primary takes the whole
 // family out of automatic selection (https://github.com/openai/codex/issues/20884).
 const (
@@ -81,8 +85,9 @@ func holdCodex(reg provider.Registry, candidates []Candidate) {
 }
 
 // Pick returns the best account of the first family in order that has one.
-// codexHop lets another Codex account stand in for a limited primary.
-func Pick(reg provider.Registry, order []string, statuses []provider.Status, cooldown state.State, rows []usage.Row, cap, minHeadroom, windowHours float64, now time.Time, codexHop bool) (provider.Account, string, []Candidate) {
+// codexHop lets another Codex account stand in for a limited primary. needKnown
+// (--stop-at) excludes accounts with neither usage window known.
+func Pick(reg provider.Registry, order []string, statuses []provider.Status, cooldown state.State, rows []usage.Row, cap, minHeadroom, windowHours float64, now time.Time, codexHop, needKnown bool) (provider.Account, string, []Candidate) {
 	candidates := []Candidate{}
 	for _, spec := range reg {
 		a := spec.Account
@@ -96,8 +101,10 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 				c.Login = s.LoginOK
 			}
 		}
+		read := false
 		for _, r := range rows {
 			if r.Tool == a.Tool && r.Profile == a.Profile {
+				read = true
 				c.Weekly, c.Five, c.WeeklyReset, c.FiveReset = r.WeeklyUsedPct, r.FiveHourUsedPct, r.WeeklyResetsAt, r.FiveHourResetsAt
 				if r.BlockedReason != nil {
 					c.Blocked, c.Exhausted = r.BlockedReason, true
@@ -130,6 +137,9 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 		} else if c.QuotaPool != nil && c.Exhausted {
 			skip := skipPoolExhausted
 			c.Skipped = &skip
+		} else if needKnown && read && c.Headroom == nil && c.Blocked == nil && c.Login != nil && *c.Login && !c.Cooldown {
+			skip := SkipUnknownUsage
+			c.Skipped = &skip
 		}
 		candidates = append(candidates, c)
 	}
@@ -143,7 +153,7 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 	for _, family := range order {
 		indexes := []int{}
 		for i, c := range candidates {
-			if c.account.Tool == family && c.Login != nil && *c.Login && !c.Cooldown && !c.Exhausted && c.Skipped == nil {
+			if c.account.Tool == family && c.Login != nil && *c.Login && !c.Cooldown && !c.Exhausted && c.Skipped == nil && (!needKnown || c.Headroom != nil) {
 				indexes = append(indexes, i)
 			}
 		}

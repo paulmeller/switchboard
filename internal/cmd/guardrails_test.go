@@ -40,10 +40,11 @@ func TestStopAt(t *testing.T) {
 		{"raises the default cap", levels{"codex/work": 96}, []string{"--stop-at", "97", "--dry-run", "codex"}, 0, "codex/work", ""},
 		{"percent form raises the cap", levels{"codex/work": 96}, []string{"--stop-at", "97%", "--dry-run", "codex"}, 0, "codex/work", ""},
 		{"default cap", levels{"codex/work": 96, "codex/personal": 96}, []string{"--dry-run", "codex"}, 3, "", "no eligible"},
-		{"unknown proceeds with warning", levels{}, []string{"--stop-at", "80", "--dry-run", "codex"}, 0, "codex/work", "usage for codex/work is unknown; proceeding"},
+		{"unknown skipped", levels{"codex/personal": 10}, []string{"--stop-at", "80", "--dry-run", "codex"}, 0, "codex/personal", "sb: --stop-at 80%: skipping codex/work: usage unknown"},
+		{"all unknown", levels{}, []string{"--stop-at", "80", "--dry-run", "codex"}, 3, "", "(--stop-at 80%: codex/work: usage unknown, codex/personal: usage unknown)"},
 		{"pinned over", levels{"codex/work": 90}, []string{"--stop-at", "80", "--dry-run", "codex", "work"}, 3, "", "pinned account codex/work is at 90%"},
 		{"pinned under", levels{"codex/work": 50}, []string{"--stop-at", "80", "--dry-run", "codex", "work"}, 0, "codex/work", ""},
-		{"pinned unknown", levels{}, []string{"--stop-at", "80", "--account", "codex/work", "--dry-run", "codex"}, 0, "codex/work", "is unknown; proceeding"},
+		{"pinned unknown", levels{"codex/personal": 10}, []string{"--stop-at", "80", "--account", "codex/work", "--dry-run", "codex"}, 3, "", "pinned account codex/work: usage unknown"},
 		{"routed task", levels{"codex/work": 90, "codex/personal": 90, "claude/work": 5}, []string{"--stop-at", "80", "--dry-run", "fix bug"}, 0, "claude/work", ""},
 		{"routed pin", levels{"codex/work": 90}, []string{"--account", "codex/work", "--stop-at", "80", "--dry-run", "fix bug"}, 3, "", "is at 90%"},
 	} {

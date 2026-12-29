@@ -53,7 +53,7 @@ so any other target fails before routing or contacting Rex.
 `grok -p`. Rules or the optional classifier choose a family; its signed-in
 accounts outside cooldown are ranked by headroom, but under-cap accounts whose
 quota resets within `harvest_window_hours` come first. Unknown usage is
-eligible. A dry run may append a decision log unless `--no-log` is set. Bare
+eligible, except under `--stop-at`. A dry run may append a decision log unless `--no-log` is set. Bare
 `sb 'task'` and `sb run 'task'` launch interactively. A classifier can send task
 text to its configured endpoint.
 
@@ -124,14 +124,17 @@ for new runs or handoffs. Setting it to true allows that; pins are unaffected.
 Guardrails (sb flags go before a family name):
 
 ```sh
-sb --stop-at 97 exec 'task'     # skip accounts at or above 97%; exit 3 if none
+sb --stop-at 97 exec 'task'     # skip accounts at 97%+ or unknown; exit 3 if none
 sb --tag review-42 exec 'task'  # record per-account usage change for this tag
 sb usage --by-tag --json        # per-tag totals (local state only)
 sb models codex work --json     # supported models and where the list came from
 sb usage --watch --interval 5m --alert-at 90
 ```
 
-`--stop-at` proceeds, with a warning, when usage is unknown. `--model` values
+`--stop-at` never launches on unknown usage (neither the weekly nor the 5-hour
+window known): the account is skipped, or refused (exit 3) if pinned. Check
+`sb usage --json`; if usage cannot be read, ask the user before dropping the
+flag. `--model` values
 missing from a live or configured list fail with exit 2 before launch; the Claude
 list is static and only warns. `--no-model-check` skips the check.
 

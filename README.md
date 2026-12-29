@@ -527,8 +527,15 @@ sb usage --watch --interval 5m --alert-at 90    # until Ctrl-C
 
 - `--stop-at` checks the higher of the weekly and 5-hour windows before a launch
   and replaces `usage_exhausted_pct` for that run. A pinned account over the
-  threshold is refused. Nothing left exits `3`. **Unknown usage proceeds with a
-  warning.** A job already running is not stopped.
+  threshold is refused. Nothing left exits `3`. A job already running is not
+  stopped.
+- **Unknown usage does not launch under `--stop-at`:** an account with neither
+  window known is skipped, or refused if pinned. This includes any account whose
+  usage sb cannot read, such as a Claude account with no `config_dir` (other than
+  `work`/`personal`) and no statusline snapshot, or a Grok plan that is not
+  billed weekly. Check with `sb usage`; drop `--stop-at` to run such an account.
+  `council` and `critic` dry runs read only cached usage, so run
+  `sb status --refresh` first.
 - `--tag` reads the account's usage before and after each run (a few extra
   seconds). The change is account-wide, so parallel work counts too, and
   whole-percent sources show small runs as 0. Only tag, account, times, exit code

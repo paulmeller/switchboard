@@ -44,7 +44,7 @@ type CLI struct {
 	Version            bool   `help:"Print version."`
 	Config             string `help:"Config TOML path." env:"SB_CONFIG"`
 	Account            string `help:"Hard pin tool/profile; for feedback, correct the account." env:"SB_ACCOUNT"`
-	StopAt             string `name:"stop-at" help:"Launches: skip accounts whose binding quota is at or above this percent (97 or 97%); exit 3 if none is left."`
+	StopAt             string `name:"stop-at" help:"Launches: skip accounts whose quota is unknown or at or above this percent (97 or 97%); exit 3 if none is left."`
 	Tag                string `help:"Launches: record this run's account, times and usage change under a tag (sb usage --by-tag)."`
 	NoModelCheck       bool   `help:"Launches: pass --model through without checking it against the account's model list."`
 	Claude             Launch `cmd:"" passthrough:"" help:"Balance Claude accounts and exec; optional profile pin."`
@@ -568,7 +568,7 @@ func (a *App) route(c CLI, conf config.Config, s state.State, statePath string, 
 			}
 		}
 		if len(eligible) == 0 || family == "" {
-			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+codexNote(conf, statuses, s, now))
+			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+codexNote(conf, statuses, s, now, nil))
 		}
 		if conf.Classifier.Provider != "off" {
 			classify := a.Classifier
@@ -613,11 +613,34 @@ func (a *App) route(c CLI, conf config.Config, s state.State, statePath string, 
 			}
 		}
 		rows := a.selectionUsage(background, c, conf, needed, s, statePath, now)
-		pick, reason, candidates = picker.Pick(conf.Registry, familyOrder, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
-		if !pick.Valid() {
-			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+stopAtNote(conf, candidates, familyOrder)+codexNote(conf, statuses, s, now))
+		choose := func() {
+			pick, reason, candidates = picker.Pick(conf.Registry, familyOrder, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop, conf.StopAt != nil)
 		}
-		a.reportStopAt(conf, candidates, familyOrder, pick)
+		choose()
+		// --stop-at cannot use an unread account, so a skipped Antigravity or Grok
+		// family is read once selection gets as far as it.
+		if conf.StopAt != nil {
+			for _, f := range familyOrder {
+				if pick.Valid() && pick.Tool == f {
+					break
+				}
+				if (f != "agy" && f != "grok") || f == family {
+					continue
+				}
+				later := []provider.Status{}
+				for _, st := range statuses {
+					if st.Tool == f && conf.Registry.Auto(st.Account) {
+						later = append(later, st)
+					}
+				}
+				rows = append(rows, a.selectionUsage(background, c, conf, later, s, statePath, now)...)
+				choose()
+			}
+		}
+		if !pick.Valid() {
+			return a.fail(3, "no eligible signed-in account; check sb status and local cooldowns"+stopAtNote(conf, candidates, familyOrder)+codexNote(conf, statuses, s, now, candidates))
+		}
+		a.reportStopAt(conf, candidates, familyOrder)
 		if source == "jev" && pick.Tool != raw.Family {
 			source = "rules"
 			why = "rules: fallback from " + raw.Family + " (no eligible capacity)"

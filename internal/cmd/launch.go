@@ -156,11 +156,11 @@ func (a *App) selectFamily(c CLI, conf config.Config, family, pin string) (provi
 		}
 	}
 	rows := a.selectionUsage(ctx, c, conf, statuses, s, statePath, now)
-	pick, reason, candidates := picker.Pick(reg, []string{family}, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop)
+	pick, reason, candidates := picker.Pick(reg, []string{family}, statuses, s, rows, conf.Cap(), conf.HarvestMinHeadroomPct, conf.HarvestWindowHours, now, conf.Handoff.CodexAccountHop, conf.StopAt != nil)
 	if !pick.Valid() {
-		return none, "", 3, errors.New("no eligible signed-in account; check sb status and local cooldowns" + stopAtNote(conf, candidates, []string{family}) + codexNote(conf, statuses, s, now))
+		return none, "", 3, errors.New("no eligible signed-in account; check sb status and local cooldowns" + stopAtNote(conf, candidates, []string{family}) + codexNote(conf, statuses, s, now, candidates))
 	}
-	a.reportStopAt(conf, candidates, []string{family}, pick)
+	a.reportStopAt(conf, candidates, []string{family})
 	return pick, reason, 0, nil
 }
 
@@ -185,9 +185,19 @@ func onlyLimitText(tool string, stdout []byte) bool {
 
 // codexNote explains an exit 3 that happened although a Codex account is signed
 // in outside cooldown: only the new-run Codex primary rule withholds those.
-func codexNote(conf config.Config, statuses []provider.Status, s state.State, now time.Time) string {
+func codexNote(conf config.Config, statuses []provider.Status, s state.State, now time.Time, candidates []picker.Candidate) string {
 	if conf.Handoff.CodexAccountHop {
 		return ""
+	}
+	// Under --stop-at unknown usage also withholds accounts, so blame the primary
+	// only when it is limited.
+	if conf.StopAt != nil {
+		primary := conf.Registry.CodexPrimary().ID()
+		for _, v := range candidates {
+			if v.Account == primary && !v.Cooldown && !v.Exhausted {
+				return ""
+			}
+		}
 	}
 	for _, st := range statuses {
 		if st.Tool == "codex" && st.LoginOK != nil && *st.LoginOK && s.Eligible(st.Account, now) {

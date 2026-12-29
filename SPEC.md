@@ -228,7 +228,7 @@ family commands. An argument prompt is visible in the local process list.
 ## Guardrails and model discovery
 
 `--stop-at P`, `--tag NAME` and `--no-model-check` are sb flags for the launch
-commands (claude, codex, agy, grok, run, exec, headless) and, like all sb flags, go before
+commands (claude, codex, agy, grok, run, exec, headless, council, critic) and, like all sb flags, go before
 a family name. `--stop-at` or `--tag` elsewhere, or an invalid value, is exit 2
 before anything happens.
 
@@ -237,9 +237,22 @@ the known weekly and five-hour windows; a blocked account counts as 100. For
 this invocation P replaces `usage_exhausted_pct` in selection, failover and
 handoff, so it can be lower or higher. Accounts at or above P are skipped and
 named on stderr. A pinned account at or above P is refused and never replaced.
-No account left is exit 3. Unknown usage never blocks: sb warns that it is
-proceeding. The check happens before a launch only; a running job is not
-interrupted. Readings may come from `usage_cache_ttl`.
+Unknown usage (neither the weekly nor the five-hour window known, and not
+blocked) is treated the same way: skipped when unpinned, refused when pinned,
+and named as `usage unknown` on stderr. One known window is enough, and it is
+the binding one. No account left is exit 3. This applies to every launch command
+above, including dry runs, failover, handoff and each council member and critic
+role. There is no exemption by provider or account type, so an account whose
+usage sb cannot read never launches under `--stop-at`. Routed runs read
+Antigravity and Grok usage once selection reaches that family. The offline
+`council` and `critic` dry runs use only cached readings (the usage cache or a
+fresh status cache) and say so on stderr; without one they refuse although a
+real run may launch. The check happens before a run starts; a running job is not
+interrupted, and `critic` does not recheck between rounds. A cached reading
+counts as known: from `usage_cache_ttl`, up to 5 minutes past it when a read
+fails, from the Claude and Grok caches, or from a Claude statusline snapshot of
+any age. MCP, ACP and `rex` do not accept the flag. Without `--stop-at`, unknown
+usage stays eligible as described elsewhere.
 
 **--tag NAME** (`[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}`). Every account run (each
 failover or handoff separately) reads that account's usage live before and after
