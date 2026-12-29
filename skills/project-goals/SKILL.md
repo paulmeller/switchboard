@@ -5,8 +5,14 @@ description: Use when deciding whether Switchboard (sb) work is done or worth do
 
 # Switchboard project goals
 
-> **DRAFT for Paul to edit.** Metrics and targets are proposals. Coverage and
-> test counts are proxies; they do not show that routing or handoff works well.
+> **DRAFT for Paul to edit.** Paul accepted the "don't get worse" targets on
+> 29 Dec 2026. Everything marked TBD, and the outcome metrics, are still open.
+> Coverage and test counts are proxies; they do not show that routing or
+> handoff works well.
+
+The accepted coverage and test-count targets stay at their current levels (hold
+the baseline). Later effort goes to measuring real outcomes, such as whether
+account picks are right.
 
 ## When to use
 
@@ -19,7 +25,7 @@ Baselines were measured on 2026-12-29 at commit `6e37fe5`, linux/amd64,
 go1.27.3, with an isolated HOME. M1 to M6 refer to the commands under
 [Measure](#measure). "Hold" means no lower than the baseline.
 
-| Area | Metric | Command | Baseline | Target (proposed) |
+| Area | Metric | Command | Baseline | Target |
 | --- | --- | --- | --- | --- |
 | Overall: build | `make ci` and `make darwin` succeed | `make ci && make darwin` | both pass | keep passing |
 | Overall: tests | Passing tests incl. subtests | M1 | 691 | hold, 0 failures |

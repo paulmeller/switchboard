@@ -22,8 +22,8 @@ for a plain bug fix with a failing test.
 2. **Check** it against:
    - [design-principles](../design-principles/SKILL.md), by number
    - [project-goals](../project-goals/SKILL.md), which metric should move
-   - [the sb guide](../sb/SKILL.md), `SPEC.md` and `git log`, in case it exists
-     or was already decided
+   - the sb guide (`skills/sb/SKILL.md` from the repo root), `SPEC.md` and
+     `git log`, in case it exists or was already decided
 3. **Hypothesis:** "If we do X, then Y changes, measured by Z." Say what result
    would prove it wrong.
 4. **Design the smallest experiment:** a test, benchmark, `--dry-run`, or a

@@ -6,13 +6,14 @@ description: Use when making or reviewing a Switchboard (sb) design decision, su
 # Switchboard design principles
 
 > **DRAFT for Paul to edit.** Starter principles inferred from the code, docs
-> and merged PRs. None is confirmed until Paul says so.
+> and merged PRs. The numbered principles are proposed and unconfirmed. Only
+> what is marked "Paul, 29 Dec 2026" is approved.
 
 ## When to use
 
 Before choosing between two approaches, and when reviewing a change that alters
-behaviour. `SPEC.md` is the contract. If a principle disagrees with it, follow
-`SPEC.md` and tell Paul.
+behaviour. `SPEC.md` is the contract. If a principle or decided rule disagrees
+with it, follow `SPEC.md` and tell Paul. File paths here start at the repo root.
 
 ## Principles
 
@@ -39,8 +40,10 @@ behaviour. `SPEC.md` is the contract. If a principle disagrees with it, follow
    Shown in: `internal/limits/limits.go` and `internal/provider/tail.go`
    (in-memory tail, PR #12), `internal/handoff/briefing.go` (never written to
    disk, PR #13).
-   Exception to settle: `internal/cmd/request.go` stores child stdout and stderr
-   for request-ID replay (PR #36).
+   Allowed case (Paul, 29 Dec 2026): request-ID replay (PR #36,
+   `internal/cmd/request.go`) stores a run's stdout and stderr. It is opt-in
+   (`--client-request-id`, or MCP `clientRequestId`), stays on this machine and
+   is mode 0600. This does not allow other output storage.
 6. **Scripts depend on `--json`, `--plain` and exit codes; human tables may change.**
    Why: agents call `sb`, so a silent contract change breaks them.
    Shown in: `internal/output/output.go`, `internal/cmd/report_golden_test.go`
@@ -64,8 +67,21 @@ behaviour. `SPEC.md` is the contract. If a principle disagrees with it, follow
 4. Name the deciding principle in your summary or PR description. If none
    applied, say so.
 
-Open tension: unknown usage does not block a launch, even with `--stop-at`
-(it warns and proceeds). That favours availability over principle 7.
+## Decided rules
+
+**`--stop-at` with unknown usage: do not launch on that account** (Paul,
+29 Dec 2026). Skip it on routed runs; refuse on pinned runs. This reverses an
+earlier choice (around 14 Dec).
+
+**Known gap:** the code, `SPEC.md`, `README.md` and the sb guide still say warn
+and proceed (`internal/cmd/stopat.go`). The fix is a separate code change that
+is **not yet approved**. This skill alone is not licence to change the code or
+the contract: ask Paul first.
+
+## Follow-ups
+
+- Request-ID replay records have no expiry: they live until deleted by hand.
+  Add an expiry later (not yet designed or approved).
 
 ## Replay check
 
@@ -76,7 +92,7 @@ decide each from the principles alone (hide the last column).
 | --- | --- |
 | Hop to a second Codex account when the first hits a limit? | No unless opted in (PR #15) |
 | Headless agy without `--yes`: its default print mode? | No, pass `--mode plan` (PR #30) |
-| `--stop-at` with unknown usage: block the launch? | No, warn and proceed (PR #28) |
+| `--stop-at` with unknown usage: launch on that account? | No: skip if routed, refuse if pinned (Paul, 29 Dec 2026). Replaces warn and proceed (PR #28), which the code still does |
 | Keep an implicit `claude/plain` account? | No, named profiles only (PR #18) |
 
 ## How to change

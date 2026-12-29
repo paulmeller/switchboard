@@ -14,3 +14,6 @@ Exit codes: 0 success, 1 failure, 2 invalid input/config, 3 no eligible account.
 
 ## Acceptance
 Implement the complete SPEC with honest unsupported-source/null reporting where safety prevents live quota access. Run make ci and darwin/arm64 compile. Keep final summary brief: files, tests, remaining limitations. Never claim login status implies usable credits. State whether usage has real read-only sources vs cached/null. Do not claim four accounts without checking.
+
+## Project skills
+`skills/design-principles`, `skills/project-goals` and `skills/empirical-research` hold the design rules, success metrics and research steps (drafts; each says what is approved). Edit them there. `.claude/skills/` (Claude Code) and `.agents/skills/` (Codex) only symlink to them.
