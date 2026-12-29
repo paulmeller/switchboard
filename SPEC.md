@@ -259,8 +259,13 @@ refusal made before any launch when at least one account was excluded only for
 unknown usage (a pinned account with unknown usage, or an unpinned run with
 nothing eligible, even if other accounts were over P). The record keeps the
 request fingerprint in state `unlaunched`, so a different request with that ID
-still exits 2, and the same request runs again under the lock with the retry's
-own flags (`--stop-at` is not part of the fingerprint). Every other outcome is
+still exits 2. It also keeps the refused cap (`stop_at`; `--stop-at` is not part
+of the fingerprint). The same request runs again under the lock, and reads usage
+again, only with `--stop-at` at that value or lower; a missing or higher cap is
+exit 2, with nothing launched and the record unchanged. A lower cap that is
+refused the same way replaces the stored one. MCP `sb_exec` cannot pass a cap,
+so it cannot retry such a record. An unlaunched record with no stored cap
+(written before the cap was kept) is exit 2: use a new ID. Every other outcome is
 kept and replayed: refusals for limits, cooldown or sign-in (including an unread
 account withheld by the Codex primary rule), anything that launched (including a
 child exiting 3 and a handoff that then finds only unknown usage), and

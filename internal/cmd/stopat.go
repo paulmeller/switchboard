@@ -152,7 +152,7 @@ func (a *App) stateDir() string {
 
 func guardrailsContract() map[string]any {
 	return map[string]any{
-		"request_id":   "with exec --client-request-id, a --stop-at refusal before any launch with at least one account's usage unknown is not replayed: the same ID reads usage again and uses the retry's flags",
+		"request_id":   "with exec --client-request-id, a --stop-at refusal before any launch with at least one account's usage unknown is not replayed: the same ID reads usage again. That retry needs --stop-at at or below the refused cap (a lower one becomes the new cap), else exit 2 with the record unchanged; MCP sb_exec cannot pass a cap, so it cannot retry it. An unlaunched record with no stored cap is exit 2: use a new ID",
 		"stop_at_read": "--stop-at selection allows each usage read at least the 5s of sb usage (2s otherwise; longer source limits are unchanged) and does not reuse a cached reading with no quota in it",
 		"stop_at":      "--stop-at P (0<P<=100, optional %) on claude|codex|agy|grok|run|exec|headless|council|critic: accounts whose binding window is >= P, or whose usage is unknown (neither weekly nor five-hour known), are skipped (pinned accounts are refused), replacing usage_exhausted_pct for the run; exit 3 when none is left",
 		"tag":          "--tag NAME on the same launches appends one record per account run to tags.jsonl; no task text, argv or output",

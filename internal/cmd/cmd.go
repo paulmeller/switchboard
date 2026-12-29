@@ -52,7 +52,7 @@ type CLI struct {
 	Agy                Launch `cmd:"" passthrough:"" help:"Balance configured Antigravity accounts and exec; optional profile pin."`
 	Grok               Launch `cmd:"" passthrough:"" help:"Balance configured Grok accounts and exec; optional profile pin."`
 
-	ClientRequestID *string `name:"client-request-id" placeholder:"ID" help:"Replay retries of exec or rex run with this request ID; an unknown-usage --stop-at refusal is checked again."`
+	ClientRequestID *string `name:"client-request-id" placeholder:"ID" help:"Replay retries of exec or rex run with this request ID; an unknown-usage --stop-at refusal is checked again and needs the same or a lower cap."`
 	Machine         *string `placeholder:"NAME" help:"Require this local machine for exec or rex run."`
 
 	Status struct {

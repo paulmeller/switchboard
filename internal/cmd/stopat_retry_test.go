@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"switchboard/internal/state"
 	"switchboard/internal/usage"
 )
 
@@ -240,4 +244,153 @@ func promptFile(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// A retry of an unlaunched request cannot drop or raise the refused cap.
+func TestStopAtRequestKeepsCap(t *testing.T) {
+	r := requestRig(t)
+	request := []string{"--client-request-id", "r1", "--account=codex/work", "exec", "task"}
+	capped := func(limit string) []string { return append([]string{"--stop-at", limit}, request...) }
+	path := r.app.requestPath("exec", "r1")
+	read := func() string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	refuse := func(args []string, code int, says string) {
+		t.Helper()
+		if got := r.run(args...); got != code || !strings.Contains(r.diag.String(), says) {
+			t.Fatal(args, got, r.diag.String())
+		}
+		checkRuns(t, r, 0)
+	}
+	rejected := func(says string, args []string) {
+		t.Helper()
+		before := read()
+		refuse(args, 2, says)
+		if read() != before {
+			t.Fatal("record changed", args)
+		}
+	}
+	refuse(capped("80"), 3, "usage unknown")
+	r.app.UsageSource = levels{"codex/work": 75}
+	rejected("--stop-at 80 or lower", request)
+	rejected("--stop-at 80 or lower", capped("81"))
+	rejected("--stop-at 80 or lower", capped("100%"))
+	// A stricter cap that is refused for unknown usage becomes the cap.
+	r.app.UsageSource = levels{}
+	refuse(capped("70"), 3, "usage unknown")
+	r.app.UsageSource = levels{"codex/work": 10}
+	rejected("--stop-at 70 or lower", capped("80"))
+	// Dry runs neither launch nor touch the record.
+	before := read()
+	if r.run(append([]string{"--dry-run"}, request...)...) != 0 || read() != before {
+		t.Fatal(r.diag.String())
+	}
+	if code := r.run(capped("70%")...); code != 7 {
+		t.Fatal(code, r.diag.String())
+	}
+	// A launched result replays whatever the cap.
+	if code := r.run(request...); code != 7 || r.out.String() != "result\n" {
+		t.Fatal(code, r.diag.String())
+	}
+	checkRuns(t, r, 1)
+}
+
+// A record without a cap cannot say what a retry must honour.
+func TestStopAtRequestWithoutStoredCap(t *testing.T) {
+	r := requestRig(t)
+	args := []string{"--stop-at", "80", "--client-request-id", "r1", "--account=codex/work", "exec", "task"}
+	if r.run(args...) != 3 {
+		t.Fatal(r.diag.String())
+	}
+	path := r.app.requestPath("exec", "r1")
+	var rec requestRecord
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &rec) != nil || rec.StopAt == nil || *rec.StopAt != 80 {
+		t.Fatal("cap not stored", string(data))
+	}
+	rec.StopAt = nil
+	if err := state.SaveJSON(path, rec); err != nil {
+		t.Fatal(err)
+	}
+	r.app.UsageSource = levels{"codex/work": 10}
+	for _, argv := range [][]string{args, args[2:]} {
+		if r.run(argv...) != 2 || !strings.Contains(r.diag.String(), "use a new ID") {
+			t.Fatal(r.diag.String())
+		}
+	}
+	checkRuns(t, r, 0)
+}
+
+// gate holds the first usage read open until released.
+type gate struct {
+	once             sync.Once
+	entered, release chan struct{}
+}
+
+func (g *gate) Read(ctx context.Context, tool, profile string) (usage.Data, error) {
+	g.once.Do(func() {
+		close(g.entered)
+		<-g.release
+	})
+	return levels{tool + "/" + profile: 10}.Read(ctx, tool, profile)
+}
+
+// Concurrent retries of one unlaunched request launch once; the other waits on
+// the request lock and replays.
+func TestStopAtRequestConcurrentRetries(t *testing.T) {
+	r := requestRig(t)
+	args := []string{"--stop-at", "80", "--client-request-id", "r1", "--account=codex/work", "exec", "task"}
+	if r.run(args...) != 3 {
+		t.Fatal(r.diag.String())
+	}
+	g := &gate{entered: make(chan struct{}), release: make(chan struct{})}
+	r.app.UsageSource = g
+	codes := make(chan int, 2)
+	var out [2]bytes.Buffer
+	start := func(i int) {
+		app := r.app
+		app.Out, app.Err = &out[i], io.Discard
+		go func() { codes <- app.Run(args) }()
+	}
+	start(0)
+	select {
+	case <-g.entered:
+	case code := <-codes:
+		t.Fatal("retry ended without reading usage", code)
+	}
+	start(1)
+	select {
+	case code := <-codes:
+		t.Fatal("retry did not wait", code)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(g.release)
+	for range 2 {
+		if code := <-codes; code != 7 {
+			t.Fatal(code)
+		}
+	}
+	if out[0].String() != "result\n" || out[1].String() != "result\n" {
+		t.Fatal(out[0].String(), out[1].String())
+	}
+	checkRuns(t, r, 1)
+}
+
+// MCP sb_exec has no cap to pass, so it cannot run an unlaunched request.
+func TestStopAtRequestMCPRetry(t *testing.T) {
+	r := requestRig(t)
+	if r.run("--stop-at", "80", "--client-request-id", "r1", "--account=codex/work", "exec", "task") != 3 {
+		t.Fatal(r.diag.String())
+	}
+	r.app.UsageSource = levels{"codex/work": 10}
+	r.app.In = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sb_exec","arguments":{"task":"task","account":"codex/work","clientRequestId":"r1"}}}` + "\n")
+	if r.run("mcp") != 0 || !strings.Contains(r.out.String(), "--stop-at 80 or lower") {
+		t.Fatal(r.out.String(), r.diag.String())
+	}
+	checkRuns(t, r, 0)
 }

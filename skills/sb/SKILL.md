@@ -46,8 +46,11 @@ A detached Rex retry returns the original launch. A conflicting request exits
 2. If the earlier run left an unfinished record, sb exits 1 without relaunching.
 One refusal is not replayed: if `--stop-at` refused before anything launched and
 an account's usage was unknown (even if others were over the limit), a retry
-with the same ID reads usage again. It follows the retry's own flags, so keep
-`--stop-at` on it. Once a run launches, its result is what replays.
+with the same ID reads usage again. That retry must pass `--stop-at` at the
+refused value or lower; without it, or with a higher one, sb exits 2, launches
+nothing and keeps the record. A lower value that is refused the same way becomes
+the new cap. MCP `sb_exec` cannot pass `--stop-at`, so retry from the CLI. Once a
+run launches, its result is what replays.
 
 Use `--machine=NAME` (MCP `machine`) to require `local`, the OS hostname or
 its short name, ignoring case. Empty means local. Remote dispatch is unavailable,
