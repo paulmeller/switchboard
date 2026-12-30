@@ -97,9 +97,9 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 
 	var raw []byte
 	var session Session
-	var answered bool
-	var grace, drain <-chan time.Time
-	arrows := 0
+	var answered, moved bool
+	var redraw []byte // output since the arrow key
+	var grace, drain, settle <-chan time.Time
 	input := (<-chan []byte)(chunks)
 	// result is used once no more output is wanted.
 	result := func() (Session, error) {
@@ -107,6 +107,12 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 			return s, nil
 		}
 		return session, fmt.Errorf("claude exited without reporting a cloud session")
+	}
+	press := func(key string) error {
+		if _, err := master.WriteString(key); err != nil {
+			return errors.New("cannot answer the trust prompt")
+		}
+		return nil
 	}
 	for {
 		select {
@@ -119,6 +125,16 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 			return session, nil
 		case <-drain:
 			return result()
+		case <-settle:
+			settle = nil
+			// The cursor was redrawn and is not on the refusing choice. A
+			// cursor-only redraw does not reprint the choice it moved to.
+			if highlighted(Strip(redraw)) != choiceRefuse {
+				if err := press("\r"); err != nil {
+					return Session{}, err
+				}
+				answered = true
+			}
 		case <-exited:
 			finished, exited = true, nil
 			drain = time.After(500 * time.Millisecond)
@@ -139,7 +155,18 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 				session, grace = s, time.After(2*time.Second)
 				continue
 			}
-			if answered || strings.Contains(text, "Created cloud session:") || !trustPrompt(text) {
+			if answered || strings.Contains(text, "Created cloud session:") {
+				continue
+			}
+			if moved {
+				redraw = append(redraw, chunk...)
+				// Let the redraw finish before reading it.
+				if strings.Contains(string(redraw), cursorMark) {
+					settle = time.After(250 * time.Millisecond)
+				}
+				continue
+			}
+			if !trustPrompt(text) {
 				continue
 			}
 			switch {
@@ -148,20 +175,19 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 			case !trust.AtRoot:
 				return Session{}, ErrTrustNotRoot
 			}
-			// Press Enter only with the cursor on the trusting choice.
 			switch highlighted(text) {
 			case choiceTrust:
-				if _, err := master.WriteString("\r"); err != nil {
-					return Session{}, errors.New("cannot answer the trust prompt")
+				if err := press("\r"); err != nil {
+					return Session{}, err
 				}
-				answered, raw = true, nil
+				answered = true
 			case choiceRefuse:
-				if arrows < 3 {
-					arrows++
-					raw = nil // wait for the redraw
-					if _, err := master.WriteString("\x1b[A"); err != nil {
-						return Session{}, errors.New("cannot answer the trust prompt")
+				// Move once, and only when both choices are on screen.
+				if key := towardsTrust(text); key != "" {
+					if err := press(key); err != nil {
+						return Session{}, err
 					}
+					moved = true
 				}
 			}
 		}
@@ -227,13 +253,11 @@ const (
 
 var trustingChoice = regexp.MustCompile(`^(\d\.)?(yes,itrustthisfolder|trustthisfolder($|[^?]))`)
 
-// highlighted reads the option under the dialog's last cursor mark.
-func highlighted(text string) int {
-	i := strings.LastIndex(text, "❯")
-	if i < 0 {
-		return choiceUnknown
-	}
-	option := squash(text[i+len("❯"):])
+const cursorMark = "❯"
+
+// choice classifies one line of the dialog, without its cursor mark.
+func choice(line string) int {
+	option := squash(line)
 	switch {
 	case trustingChoice.MatchString(option):
 		return choiceTrust
@@ -241,6 +265,37 @@ func highlighted(text string) int {
 		return choiceRefuse
 	}
 	return choiceUnknown
+}
+
+// highlighted reads the option on the line of the dialog's last cursor mark.
+func highlighted(text string) int {
+	i := strings.LastIndex(text, cursorMark)
+	if i < 0 {
+		return choiceUnknown
+	}
+	line, _, _ := strings.Cut(text[i+len(cursorMark):], "\n")
+	return choice(line)
+}
+
+// towardsTrust is the arrow key leading from the refusing choice to the trusting
+// one, or empty unless both are listed.
+func towardsTrust(text string) string {
+	yes, no := -1, -1
+	for i, line := range strings.Split(text, "\n") {
+		switch choice(strings.Replace(line, cursorMark, "", 1)) {
+		case choiceTrust:
+			yes = i
+		case choiceRefuse:
+			no = i
+		}
+	}
+	switch {
+	case yes < 0 || no < 0:
+		return ""
+	case yes > no:
+		return "\x1b[B"
+	}
+	return "\x1b[A"
 }
 
 var (

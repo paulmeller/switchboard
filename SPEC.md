@@ -609,8 +609,11 @@ account is eligible.
   <prompt + [sb-cloud-job:<token> turn:1]>` in a pseudo-terminal, without
   `default_args` or sb's webhook variables, waits at most 90s for the session
   report, then tears the process group down. The folder-trust dialog is answered
-  only with `--trust`, at the canonical repository root, with the cursor on the
-  trusting choice; without `--trust` it exits 1. No other prompt gets input.
+  only with `--trust`, at the canonical repository root; without `--trust` it
+  exits 1. Enter is pressed with the cursor on the trusting choice, or, when it
+  starts on `No` and both choices are listed, after one arrow key towards the
+  trusting choice and a redraw of the cursor that does not show it on `No`
+  (250ms settle). No other prompt gets input.
 - `send` runs `claude -p <prompt> --cloud <session> --output-format json` on the
   job's account (or `--account`), at most 60s. Turn numbers are never reused.
 - `poll` reads only `refs/heads/replies`, with `If-None-Match`, over REST with

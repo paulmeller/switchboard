@@ -94,6 +94,78 @@ dd bs=1 count=1 of=answered 2>/dev/null
 	}
 }
 
+// The dialog of Claude Code 2.1.357, which lists the refusing choice first.
+const refuseFirstDialog = `stty raw -echo
+printf '  Trust this folder?\r\n\r\n  /path/to/repo\r\n\r\n  Files here can run code without asking.\r\n  Learn more: https://code.claude.com/docs/en/permissions\r\n\r\n  ❯ No, exit\r\n    Yes, I trust this folder\r\n\r\n  enter to confirm · esc to cancel\r\n'
+`
+
+func TestStartTrustRefuseFirst(t *testing.T) {
+	allowed := TrustPolicy{Allowed: true, AtRoot: true}
+	for name, redraw := range map[string]string{
+		"full redraw": `printf '\033[4A\r    No, exit\033[K\r\n  ❯ Yes, I trust this folder\033[K\r\n'`,
+		"cursor only": `printf '\033[4A\r  \033[1B\r  ❯\033[3B\r'`,
+		// The mark is drawn first, then the line it left is reprinted.
+		"old line reprinted": `printf '\033[3A\r  ❯\033[1A\r    No, exit'`,
+		"split redraw":       `printf '\033[3A\r  ❯'; sleep 0.05; printf ' Yes, I trust this folder\r\n'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := refuseFirstDialog + `dd bs=1 count=3 of=arrow 2>/dev/null
+` + redraw + `
+dd bs=1 count=1 of=answered 2>/dev/null
+` + created
+			got, dir, err := start(t, body, allowed, 20*time.Second)
+			if err != nil || got.ID != "session_01AbC" {
+				t.Fatal(got, err)
+			}
+			for file, want := range map[string]string{"arrow": "\x1b[B", "answered": "\r"} {
+				if b, _ := os.ReadFile(filepath.Join(dir, file)); string(b) != want {
+					t.Fatalf("%s %q", file, b)
+				}
+			}
+		})
+	}
+	t.Run("no --trust", func(t *testing.T) {
+		_, dir, err := start(t, refuseFirstDialog+"dd bs=1 count=1 of=typed 2>/dev/null", TrustPolicy{AtRoot: true}, 20*time.Second)
+		if !errors.Is(err, ErrTrustRequired) {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "typed")); len(b) != 0 {
+			t.Fatalf("typed %q", b)
+		}
+	})
+	// No Enter unless the cursor is seen to leave the refusing choice.
+	for name, redraw := range map[string]string{
+		"arrow ignored":    `:`,
+		"still on no":      `printf '\033[4A\r  ❯ No, exit\r\n'`,
+		"unrelated output": `printf '\033]0;claude\007.'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := refuseFirstDialog + `dd bs=1 count=3 of=arrow 2>/dev/null
+` + redraw + `
+dd bs=1 count=1 of=answered 2>/dev/null`
+			_, dir, err := start(t, body, allowed, time.Second)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, "answered")); len(b) != 0 {
+				t.Fatalf("typed %q", b)
+			}
+		})
+	}
+	t.Run("one choice", func(t *testing.T) {
+		body := dialog + `stty raw -echo
+printf '❯ No, exit\r\n'
+dd bs=1 count=1 of=typed 2>/dev/null`
+		_, dir, err := start(t, body, allowed, time.Second)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(dir, "typed")); len(b) != 0 {
+			t.Fatalf("typed %q", b)
+		}
+	})
+}
+
 // Anything that is not the trust dialog with a known cursor gets no key press.
 func TestStartNeverTypesBlind(t *testing.T) {
 	for name, body := range map[string]string{
