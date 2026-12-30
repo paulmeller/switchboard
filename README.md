@@ -79,9 +79,11 @@ on your `PATH`. `sb` does not install them or supply accounts.
 - **Codex, Antigravity, Grok:** your normal sign-in is picked up as `codex/work`,
   `agy/personal` and `grok/cli`. A second Codex account lives in
   `~/.codex-personal`; sign it in with `sb login codex/personal`.
-- **Claude:** give each account its own directory in
-  `~/.config/switchboard/config.toml`. Your usual `claude` sign-in is not picked
-  up automatically.
+- **Claude:** your usual `claude` sign-in is not picked up. With no Claude
+  entries in the config, `claude/work` and `claude/personal` take tokens from
+  `CLAUDE_OAUTH_TOKEN_1` and `CLAUDE_OAUTH_TOKEN_2`. To give each account its
+  own sign-in directory instead, which also lets `sb` read its quota, add this
+  to `~/.config/switchboard/config.toml`:
 
 ```toml
 [[tool_accounts]]
@@ -148,10 +150,10 @@ the Grok Bot app.** The steps below follow xAI's public docs as of 30 December
 4. Set **Command** to the path from step 1 and **Arguments** to `mcp`.
 5. Choose **Add plugin**.
 
-You can also [ask a Bot to add it for you](https://docs.grok.com/grok-bot/computer-and-apps.md).
+You can also [ask a Bot to add it for you](https://docs.grok.com/grok-bot/computer-and-apps).
 
 Where the command runs matters, because `sb` uses the CLIs and sign-ins on that
-machine. xAI's [MCP docs](https://docs.grok.com/grok-bot/mcp.md) say a local
+machine. xAI's [MCP docs](https://docs.grok.com/grok-bot/mcp) say a local
 command runs on the Bot's cloud computer and is available to every Bot on your
 account. Their
 [Local Connectors announcement](https://x.com/kiaraplds/status/2135727970148847800)
@@ -166,7 +168,7 @@ MCP clients are in [Integrations](docs/integrations.md#mcp-server-sb-mcp).
 
 ### Run `sb` on the Bot's Linux computer
 
-The Bot's [cloud computer](https://docs.grok.com/grok-bot/security/bot-computers.md)
+The Bot's [cloud computer](https://docs.grok.com/grok-bot/security/bot-computers)
 runs Debian-based Linux and has a command line. These commands were tested on
 Debian 13 x86_64, **not on a Bot's computer**. They need Go, which may not be
 installed there.
