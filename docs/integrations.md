@@ -1,7 +1,7 @@
 # Integrations
 
 [Back to the README](../README.md). Setting up Grok Bot? Start with the
-[Grok Bot guide](../README.md#grok-bot).
+[Grok Bot guide](grok-bot.md).
 
 ## MCP server (`sb mcp`)
 

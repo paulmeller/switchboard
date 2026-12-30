@@ -1,212 +1,84 @@
-# switchboard
+# Switchboard
 
 ![An octopus operator and robot agents, including Grok Bot, plugging cables into a vintage telephone switchboard](docs/banner.jpg)
 
 [![ci](https://github.com/paulmeller/switchboard/actions/workflows/ci.yml/badge.svg)](https://github.com/paulmeller/switchboard/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`sb` is a command-line tool that launches the Claude Code, Codex, Antigravity
-and Grok CLIs you already have installed and signed in, and picks which of your
-subscription accounts runs each task. It is for people who have more than one of
-these subscriptions and don't want to check by hand which one has quota left.
+Let your agents do their heavy work on the AI subscriptions you already pay for.
+
+Switchboard (`sb`) gives an agent one command for all your Claude Code, Codex, Antigravity and Grok accounts. The agent can see how much quota each account has left, start a job on the right one, and collect the result.
+
+Agents can drive `sb` from the shell, over MCP, or over ACP (Agent Client Protocol). ACP support is early and text-only.
+
+## Why I built it
+
+I had two Claude subscriptions, two Codex subscriptions, plus Gemini and Grok, each with its own limits. I wanted one tool that knew which accounts had room and could send work there.
+
+It turned out to be most useful for my agents. My Grok Bot agents run `sb` on their own cloud computer. When I ask for a code change, an agent writes a brief and hands the whole job to Claude Code or Codex through `sb`. That covers the edit, the build, the tests and the pull request. The agent reads the result instead of doing every step itself, so most of the work lands on subscriptions I already have.
+
+## How it works in practice
 
 ```sh
-sb 'fix the flaky parser test'    # pick a CLI and account, start it interactively
-sb exec 'implement the parser'    # same, headless; can continue elsewhere on a limit
-sb claude                         # pick among your Claude accounts only
-sb codex personal -- --version    # pin codex/personal and pass arguments through
-sb status                         # which accounts can run right now
+# 1. The agent checks what's left on every account.
+sb usage --json
+
+# 2. It hands over the whole job. sb picks a Claude account with room.
+sb headless claude --cwd ~/code/app --prompt-file brief.md --yes
+
+# Or the agent names the account itself.
+sb headless codex work --cwd ~/code/app --prompt-file brief.md --yes
+
+# 3. It checks how its jobs went.
+sb jobs --json
 ```
 
-Linux and macOS.
+`--yes` lets the CLI edit files and run commands without asking, by passing its
+approval or sandbox bypass flags, so use it only where that is acceptable.
+Without it `sb` adds no bypass flag, and the run may not be able to make changes.
 
-## What it does
+The same flags work for every tool. `sb` starts the provider's own CLI with your own sign-in. There's no proxy, no hosted service, and `sb` keeps no copy of your credentials.
 
-**Picks by remaining quota.** It reads each account's weekly and 5-hour usage
-from the CLI itself where it can. Within a family (Claude, Codex and so on),
-quota that is about to reset is used first (by default, a reset within 6 hours
-with at least 10% left), then the account with the most headroom. Accounts at
-95% or more, in cooldown or signed out are skipped.
+## Built for agents that delegate
 
-**Hands off mid-task.** If an unpinned `sb exec` job hits a rate or usage limit,
-`sb` cools that account down and continues the job on the next one, with a
-briefing: your original task, `git status`, `git diff --stat` and the last lines
-of output. This is on by default, and the next account may belong to a different
-company.
-Read [Privacy and provider terms](#privacy-and-provider-terms) first.
-
-Example output (0.1.12, simulated accounts):
-
-```console
-$ sb status --refresh
-Tool    Account   Health   Left  Login      Cooldown  Age  Domain  Note
-claude  work      ok       80%   signed-in  -         0s   -       -
-claude  personal  ok       45%   signed-in  -         0s   -       -
-codex   work      ok       70%   signed-in  -         0s   -       -
-codex   personal  ok       40%   signed-in  -         0s   -       -
-
-$ sb --dry-run 'fix the flaky parser test'
-codex/personal	codex	rules	null	null	expiring soon: resets 14:31 AEDT, 40% left	rules: no key
-```
-
-`codex/personal` wins although `codex/work` has more left, because its weekly
-quota resets within a few hours and would otherwise go unused. A dry run also
-lists every candidate, which is omitted here.
-
-## Setup
-
-### 1. Install
-
-```sh
-brew install paulmeller/tap/switchboard
-```
-
-Or from a clone, with Go (version in [go.mod](go.mod)):
-
-```sh
-git clone https://github.com/paulmeller/switchboard.git
-cd switchboard
-go install ./cmd/sb
-```
-
-### 2. Sign in to your accounts
-
-Install the CLIs you want to use (`claude`, `codex`, `agy`, `grok`) and put them
-on your `PATH`. `sb` does not install them or supply accounts.
-
-- **Codex, Antigravity, Grok:** your normal sign-in is picked up as `codex/work`,
-  `agy/personal` and `grok/cli`. A second Codex account lives in
-  `~/.codex-personal`; sign it in with `sb login codex/personal`.
-- **Claude:** your usual `claude` sign-in is not picked up. With no Claude
-  entries in the config, `claude/work` and `claude/personal` take tokens from
-  `CLAUDE_OAUTH_TOKEN_1` and `CLAUDE_OAUTH_TOKEN_2`. To give each account its
-  own sign-in directory instead, which also lets `sb` read its quota, add this
-  to `~/.config/switchboard/config.toml`:
-
-```toml
-[[tool_accounts]]
-id = "claude/work"
-config_dir = "~/.claude-work"
-
-[[tool_accounts]]
-id = "claude/personal"      # leave this out if you have one Claude account
-config_dir = "~/.claude-personal"
-```
-
-```sh
-sb login claude/work        # runs the genuine `claude auth login` for that directory
-sb login claude/personal
-```
-
-Token variables, more accounts and Antigravity profiles are covered in
-[Install, sign-in and accounts](docs/setup.md).
-
-### 3. Check, then try a dry run
-
-```sh
-sb doctor                                  # binaries and local prerequisites
-sb status                                  # health, quota left, login per account
-sb --dry-run 'fix the flaky parser test'   # show the pick; launch nothing
-```
-
-`doctor` and `status` can exit `1` just because a CLI or default account you
-don't use is not set up.
-Drop `--dry-run` to run the task.
-
-## How it works
-
-1. **Choose a family.** A pin wins. Otherwise your `[[rules]]` (substring
-   matches) and `default` decide; the default is `codex`. An optional external
-   classifier can choose instead if you give it a key. `sb` does not otherwise
-   judge which model suits a task.
-2. **Choose an account** in that family by remaining quota, as above. If none is
-   eligible, fall back to another family (Claude, then Codex). Antigravity is
-   used only when selected. Grok is treated as metered and needs to be selected
-   or enabled with `allow_metered_fallback`.
-3. **Launch the genuine CLI** as a child process, with that account's
-   environment (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or an isolated `HOME`).
-4. **Watch for limits.** A limit sets a local cooldown so the next pick skips
-   that account.
-
-Details: [Routing](docs/routing.md), [Cooldowns and handoff](docs/handoff.md),
-[Status and usage](docs/usage.md).
+- **Second opinions.** `sb council` sends one prompt to Claude, Codex and Antigravity in parallel and returns every answer, optionally checked against a JSON schema.
+- **Build and review.** `sb critic` has one model do the work and another review it, for up to two rounds, before anything comes back to your agent.
+- **Wake-ups instead of polling.** `sb` can call a webhook when a job finishes, fails or needs input.
+- **Safe retries.** Give an `sb exec` or `sb rex run` job a request ID and a retry returns the original result instead of running it twice.
+- **Several accounts per provider.** `sb` balances work across them, and can move an unpinned job to another account when one hits its limit (`sb exec` jobs can also move to another provider).
+- **One binary, no desktop app.** Run it on your agent's own computer, or connect to it on your Mac over MCP.
 
 ## Grok Bot
 
-`sb mcp` is a local stdio MCP server, so Grok Bot can ask which account to use,
-check quota and hand tasks to your coding CLIs. Adding the connector inside the
-Grok Bot app wasn't tested. The connector steps follow the public Grok Bot docs
-as of 30 December 2026.
-
-### Add the `sb mcp` connector
-
-1. Find the absolute path to `sb` (`which sb`) on the computer that will run it,
-   and check it there with `sb mcp check`.
-2. In the Grok Bot desktop app, open **Connect apps** from the sidebar and choose
-   **Add a custom connector** at the bottom.
-3. Enter a **Name**, such as `switchboard`, and pick **Type: Command**.
-4. Set **Command** to the path from step 1 and **Arguments** to `mcp`.
-5. Choose **Add plugin**.
-
-You can also [ask a Bot to add it for you](https://docs.grok.com/grok-bot/computer-and-apps).
-
-Where the command runs matters, because `sb` uses the CLIs and sign-ins on that
-machine. The [Grok Bot MCP docs](https://docs.grok.com/grok-bot/mcp) say a local
-command runs on the Bot's cloud computer and is available to every Bot on your
-account. The
-[Local Connectors announcement](https://x.com/kiaraplds/status/2135727970148847800)
-(23 December 2026) says Bots can also use MCP tools running on your own
-computer: add a custom connector (or add one in chat and confirm the approval
-card), point it at a local command or localhost server and choose its permission
-level. Each connection is pinned to the machine where you added it.
-
-`sb_exec` and `sb_council` run coding CLIs that can change files, so choose the
-permission level with that in mind. The tool list and a JSON config for other
-MCP clients are in [Integrations](docs/integrations.md#mcp-server-sb-mcp).
-
-### Run `sb` on the Bot's Linux computer
-
-The simplest path is to ask the Bot to install `sb` on its
-[cloud computer](https://docs.grok.com/grok-bot/security/bot-computers), then
-ask it to run `sb` commands in its shell. For example:
+Run `sb` on the Bot's own
+[cloud computer](https://docs.grok.com/grok-bot/security/bot-computers). Ask the
+Bot:
 
 > Install switchboard from https://github.com/paulmeller/switchboard on your
-> computer, then run `sb status`.
+> computer, then run `sb doctor` and `sb status`.
 
-The alternative is the connector above, using the full path to the binary. `sb`
-runs there with Claude Code and other coding CLIs installed and signed in on
-that computer; see [Sign in](#2-sign-in-to-your-accounts).
+Install and sign in to the coding CLIs you want to use on that computer. Your
+usual `claude` sign-in is not picked up automatically, so follow
+[Sign in to your accounts](docs/setup.md#sign-in-to-your-accounts).
 
-These build commands were run on a Grok Bot computer (Debian 13 x86_64). They
-need Go, which may not be installed.
+To install on your own Linux or macOS machine instead:
 
 ```sh
-git clone --depth 1 https://github.com/paulmeller/switchboard.git
-cd switchboard
-mkdir -p "$HOME/.local/bin"
-go build -o "$HOME/.local/bin/sb" ./cmd/sb
-"$HOME/.local/bin/sb" --version
-"$HOME/.local/bin/sb" mcp check
+brew install paulmeller/tap/switchboard
+sb doctor
+sb status
+sb --dry-run 'fix the flaky parser test'   # show the pick; launch nothing
 ```
 
-If Homebrew is already installed, `brew install paulmeller/tap/switchboard` also
-works. The docs say manually installed packages should be treated as
-replaceable, and an update, Recover or Reset removes installed apps and
-packages, so be ready to reinstall.
+An agent can also use `sb mcp`, for example to reach `sb` on your Mac. Adding the
+connector inside the Grok Bot app wasn't tested. See the
+[Grok Bot guide](docs/grok-bot.md) for connector steps, permission levels and
+building from source.
 
-## More features
+## Rex
 
-| Feature | Docs |
-| --- | --- |
-| Accounts, profiles, sign-in, default flags | [Setup](docs/setup.md) |
-| `sb status`, `sb usage` and where the numbers come from | [Status and usage](docs/usage.md) |
-| Rules, classifier, pins, `--stop-at`, `--tag`, `sb pick`, `sb models`, decision log | [Routing](docs/routing.md) |
-| Automatic cooldowns and mid-task handoff | [Cooldowns and handoff](docs/handoff.md) |
-| `sb headless`, `sb council` (compare replies), `sb critic` (build and review), request IDs, exit codes | [Running jobs](docs/running.md) |
-| MCP server, ACP agent (for editors such as Zed), job history, webhooks, agent guide | [Integrations](docs/integrations.md) |
-| `sb rex`, one Rex session per repo | [Rex](docs/rex.md) |
-
-Reporting commands take `--json` and `--plain` for scripts.
+[`sb rex`](docs/rex.md) keeps one Rex session per repo and runs each job as a
+named window in it, using a Rex server you provide.
 
 ## Limitations, and what it isn't
 
@@ -223,7 +95,6 @@ Reporting commands take `--json` and `--plain` for scripts.
 - **Handoff is not a resumed session.** The next CLI starts from a briefing.
 - **`sb headless` without `--yes` is not a guaranteed read-only mode.**
 - Reset times are shown in Australia/Sydney time.
-- ACP support is an early, text-only spike.
 - It is pre-1.0, with no prebuilt binaries.
 
 ## Privacy and provider terms
@@ -250,6 +121,21 @@ Reporting commands take `--json` and `--plain` for scripts.
   `codex_account_hop` is `false` by default: while your first Codex account is
   limited, `sb` does not automatically pick another Codex account, for new runs
   or handoffs. Check every provider's terms before using multiple accounts.
+
+## Docs
+
+| Topic | Page |
+| --- | --- |
+| Install, accounts, profiles, sign-in, default flags | [Setup](docs/setup.md) |
+| Grok Bot and its MCP connector | [Grok Bot guide](docs/grok-bot.md) |
+| `sb status`, `sb usage` and where the numbers come from | [Status and usage](docs/usage.md) |
+| How an account is chosen, rules, classifier, pins, `--stop-at`, `--tag`, `sb pick`, `sb models`, decision log | [Routing](docs/routing.md) |
+| Automatic cooldowns and mid-task handoff | [Cooldowns and handoff](docs/handoff.md) |
+| `sb headless`, `sb council`, `sb critic`, request IDs, exit codes | [Running jobs](docs/running.md) |
+| MCP server, ACP (Agent Client Protocol) agent, job history, webhooks, agent guide | [Integrations](docs/integrations.md) |
+| `sb rex` | [Rex](docs/rex.md) |
+
+Reporting commands take `--json` and `--plain` for scripts.
 
 ## Credits
 

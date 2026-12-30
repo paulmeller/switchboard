@@ -2,6 +2,21 @@
 
 [Back to the README](../README.md)
 
+## How a run works
+
+1. **Choose a family.** A pin wins. Otherwise your `[[rules]]` (substring
+   matches) and `default` decide; the default is `codex`. An optional external
+   classifier can choose instead if you give it a key. `sb` does not otherwise
+   judge which model suits a task.
+2. **Choose an account** in that family by remaining quota (see below). If none is
+   eligible, fall back to another family (Claude, then Codex). Antigravity is
+   used only when selected. Grok is treated as metered and needs to be selected
+   or enabled with `allow_metered_fallback`.
+3. **Launch the genuine CLI** as a child process, with that account's
+   environment (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or an isolated `HOME`).
+4. **Watch for limits.** A limit sets a local cooldown so the next pick skips
+   that account.
+
 ## Routing, Quota Balancing & Cooldowns
 
 1. **Pins win immediately:** `--account tool/profile` > `SB_ACCOUNT` > TOML
@@ -36,6 +51,32 @@
    (see [Automatic cooldowns](handoff.md#automatic-cooldowns)).
 6. **Handoff:** a headless job that hits a limit continues on the next account
    (see [Mid-task handoff](handoff.md#mid-task-handoff)).
+
+### Quota defaults and an example
+
+**Picks by remaining quota.** It reads each account's weekly and 5-hour usage
+from the CLI itself where it can. Within a family (Claude, Codex and so on),
+quota that is about to reset is used first (by default, a reset within 6 hours
+with at least 10% left), then the account with the most headroom. Accounts at
+95% or more, in cooldown or signed out are skipped.
+
+Example output (0.1.12, simulated accounts):
+
+```console
+$ sb status --refresh
+Tool    Account   Health   Left  Login      Cooldown  Age  Domain  Note
+claude  work      ok       80%   signed-in  -         0s   -       -
+claude  personal  ok       45%   signed-in  -         0s   -       -
+codex   work      ok       70%   signed-in  -         0s   -       -
+codex   personal  ok       40%   signed-in  -         0s   -       -
+
+$ sb --dry-run 'fix the flaky parser test'
+codex/personal	codex	rules	null	null	expiring soon: resets 14:31 AEDT, 40% left	rules: no key
+```
+
+`codex/personal` wins although `codex/work` has more left, because its weekly
+quota resets within a few hours and would otherwise go unused. A dry run also
+lists every candidate, which is omitted here.
 
 ## Guardrails: `--stop-at`, `--tag`, `--watch`
 

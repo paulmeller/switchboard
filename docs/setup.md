@@ -28,8 +28,37 @@ make darwin      # cross-builds darwin/arm64
 Building needs the Go version named in [go.mod](../go.mod). There are no
 prebuilt binaries.
 
-You also need the genuine CLIs you plan to launch (`claude`, `codex`, `agy`)
-installed on your `PATH` and signed in through their own flows.
+## Sign in to your accounts
+
+Install the CLIs you want to use (`claude`, `codex`, `agy`, `grok`) and put them
+on your `PATH`. `sb` does not install them or supply accounts.
+
+- **Codex, Antigravity, Grok:** your normal sign-in is picked up as `codex/work`,
+  `agy/personal` and `grok/cli`. A second Codex account lives in
+  `~/.codex-personal`; sign it in with `sb login codex/personal`.
+- **Claude:** your usual `claude` sign-in is not picked up. With no Claude
+  entries in the config, `claude/work` and `claude/personal` take tokens from
+  `CLAUDE_OAUTH_TOKEN_1` and `CLAUDE_OAUTH_TOKEN_2`. To give each account its
+  own sign-in directory instead, which also lets `sb` read its quota, add this
+  to `~/.config/switchboard/config.toml`:
+
+```toml
+[[tool_accounts]]
+id = "claude/work"
+config_dir = "~/.claude-work"
+
+[[tool_accounts]]
+id = "claude/personal"      # leave this out if you have one Claude account
+config_dir = "~/.claude-personal"
+```
+
+```sh
+sb login claude/work        # runs the genuine `claude auth login` for that directory
+sb login claude/personal
+```
+
+Token variables, more accounts and Antigravity profiles are covered in
+[Profiles and accounts](#profiles--accounts).
 
 ## Quick Start
 
@@ -41,7 +70,8 @@ sb status
 sb usage
 ```
 
-`sb doctor` exits `1` if any check fails, including a CLI you don't use.
+`sb doctor` exits `1` if any check fails, including a CLI you don't use. `sb status` can
+also exit `1` just because a CLI or default account you don't use is not set up.
 
 Launch a specific tool (auto-selecting the best signed-in account in that
 family, or pinning one):
@@ -50,6 +80,7 @@ family, or pinning one):
 sb claude
 sb claude work -- --model sonnet
 sb codex personal
+sb codex personal -- --version   # pass arguments through
 sb agy
 ```
 
@@ -57,7 +88,8 @@ Or give `sb` a task and let it route to the best family and account:
 
 ```sh
 sb --dry-run 'refactor the config parser'
-sb 'implement the parser'
+sb 'implement the parser'        # pick a CLI and account, start it interactively
+sb exec 'implement the parser'   # same, headless; can continue elsewhere on a limit
 ```
 
 ## Profiles & Accounts
