@@ -199,4 +199,4 @@ the same working directory, so avoid conflicting edits. Only scratch files
 are cleaned up. Use `--timeout` to change the 2m per-member limit. Check
 each member's `status` in request order even on exit 0, which needs only one
 success. For `schema_invalid`, inspect `schema_errors`. Validation supports
-the JSON Schema subset documented in the README.
+the JSON Schema subset documented in `docs/running.md` of the Switchboard repository.
