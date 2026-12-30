@@ -610,10 +610,12 @@ account is eligible.
   `default_args` or sb's webhook variables, waits at most 90s for the session
   report, then tears the process group down. The folder-trust dialog is answered
   only with `--trust`, at the canonical repository root; without `--trust` it
-  exits 1. Enter is pressed with the cursor on the trusting choice, or, when it
-  starts on `No` and both choices are listed, after one arrow key towards the
-  trusting choice and a redraw of the cursor that does not show it on `No`
-  (250ms settle). No other prompt gets input.
+  exits 1. No key is sent until 500ms after the dialog appears, as claude may
+  reset the cursor while starting. Enter is pressed with the cursor on the
+  trusting choice, or, when it starts on `No` and both choices are listed, after
+  an arrow key towards the trusting choice and a redraw of the cursor that does
+  not show it on `No` (250ms settle). A redraw still on `No` is retried 500ms
+  later, three arrows at most. No other prompt gets input.
 - `send` runs `claude -p <prompt> --cloud <session> --output-format json` on the
   job's account (or `--account`), at most 60s. Turn numbers are never reused.
 - `poll` reads only `refs/heads/replies`, with `If-None-Match`, over REST with

@@ -14,7 +14,15 @@ import (
 	"unsafe"
 )
 
-const maxOutput = 256 << 10
+const (
+	maxOutput = 256 << 10
+	// maxArrows bounds the key presses towards the trusting choice.
+	maxArrows = 3
+)
+
+// trustInitialDelay lets claude finish mounting the trust dialog before the
+// first key, and spaces retries: 2.1.357 resets the cursor during startup.
+var trustInitialDelay = 500 * time.Millisecond
 
 var (
 	// ErrTrustRequired means claude asked to trust the folder without --trust.
@@ -97,8 +105,11 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 
 	var raw []byte
 	var session Session
-	var answered, moved bool
-	var redraw []byte // output since the arrow key
+	// ready follows the initial delay; retry says settle will send another arrow.
+	var answered, ready, retry bool
+	var arrows int
+	var key string
+	var redraw []byte // output since the last arrow key
 	var grace, drain, settle <-chan time.Time
 	input := (<-chan []byte)(chunks)
 	// result is used once no more output is wanted.
@@ -111,6 +122,29 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 	press := func(key string) error {
 		if _, err := master.WriteString(key); err != nil {
 			return errors.New("cannot answer the trust prompt")
+		}
+		return nil
+	}
+	enter := func() error {
+		answered = true
+		return press("\r")
+	}
+	arrow := func() error {
+		arrows++
+		redraw = nil
+		return press(key)
+	}
+	// answer makes the first key press, once the cursor is known.
+	answer := func() error {
+		text := Strip(raw)
+		switch highlighted(text) {
+		case choiceTrust:
+			return enter()
+		case choiceRefuse:
+			// Move only when both choices are on screen.
+			if key = towardsTrust(text); key != "" {
+				return arrow()
+			}
 		}
 		return nil
 	}
@@ -127,16 +161,29 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 			return result()
 		case <-settle:
 			settle = nil
+			var err error
+			switch {
+			case arrows == 0:
+				ready = true
+				err = answer()
+			case retry:
+				retry = false
+				err = arrow()
 			// The cursor was redrawn and is not on the refusing choice. A
 			// cursor-only redraw does not reprint the choice it moved to.
-			if highlighted(Strip(redraw)) != choiceRefuse {
-				if err := press("\r"); err != nil {
-					return Session{}, err
-				}
-				answered = true
+			case highlighted(Strip(redraw)) != choiceRefuse:
+				err = enter()
+			case arrows < maxArrows:
+				// The cursor was put back: wait, then move again.
+				retry, redraw = true, nil
+				settle = time.After(trustInitialDelay)
+			}
+			if err != nil {
+				return Session{}, err
 			}
 		case <-exited:
 			finished, exited = true, nil
+			settle = nil // nothing is left to answer
 			drain = time.After(500 * time.Millisecond)
 		case chunk, ok := <-input:
 			if !ok {
@@ -158,15 +205,23 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 			if answered || strings.Contains(text, "Created cloud session:") {
 				continue
 			}
-			if moved {
+			if arrows > 0 {
 				redraw = append(redraw, chunk...)
-				// Let the redraw finish before reading it.
+				// Let the redraw finish before reading it. A moved cursor
+				// also calls off a pending retry.
 				if strings.Contains(string(redraw), cursorMark) {
+					retry = false
 					settle = time.After(250 * time.Millisecond)
 				}
 				continue
 			}
-			if !trustPrompt(text) {
+			if ready {
+				if err := answer(); err != nil {
+					return Session{}, err
+				}
+				continue
+			}
+			if settle != nil || !trustPrompt(text) {
 				continue
 			}
 			switch {
@@ -175,21 +230,7 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 			case !trust.AtRoot:
 				return Session{}, ErrTrustNotRoot
 			}
-			switch highlighted(text) {
-			case choiceTrust:
-				if err := press("\r"); err != nil {
-					return Session{}, err
-				}
-				answered = true
-			case choiceRefuse:
-				// Move once, and only when both choices are on screen.
-				if key := towardsTrust(text); key != "" {
-					if err := press(key); err != nil {
-						return Session{}, err
-					}
-					moved = true
-				}
-			}
+			settle = time.After(trustInitialDelay)
 		}
 	}
 }

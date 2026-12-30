@@ -17,6 +17,11 @@ const created = `printf '\033[32mCreated cloud session:\033[0m Fix tests\r\nView
 const dialog = `printf 'Quick safety check: is this a project you created or one you trust?\r\n'
 `
 
+func TestMain(m *testing.M) {
+	trustInitialDelay = 50 * time.Millisecond
+	os.Exit(m.Run())
+}
+
 func fakeClaude(t *testing.T, body string) (path, dir string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -136,7 +141,6 @@ dd bs=1 count=1 of=answered 2>/dev/null
 	// No Enter unless the cursor is seen to leave the refusing choice.
 	for name, redraw := range map[string]string{
 		"arrow ignored":    `:`,
-		"still on no":      `printf '\033[4A\r  ❯ No, exit\r\n'`,
 		"unrelated output": `printf '\033]0;claude\007.'`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -161,6 +165,63 @@ dd bs=1 count=1 of=typed 2>/dev/null`
 			t.Fatal(err)
 		}
 		if b, _ := os.ReadFile(filepath.Join(dir, "typed")); len(b) != 0 {
+			t.Fatalf("typed %q", b)
+		}
+	})
+}
+
+// Claude Code 2.1.357 puts the cursor back on the refusing choice when its
+// startup finishes, undoing an arrow sent too early.
+func TestStartTrustCursorReset(t *testing.T) {
+	allowed := TrustPolicy{Allowed: true, AtRoot: true}
+	const (
+		toYes = `printf '\033[4A\r    No, exit\033[K\r\n  ❯ Yes, I trust this folder\033[K\r\n\033[2B'`
+		toNo  = `printf '\033[4A\r  ❯ No, exit\033[K\r\n    Yes, I trust this folder\033[K\r\n\033[2B'`
+	)
+	read := func(dir, file string) string {
+		b, _ := os.ReadFile(filepath.Join(dir, file))
+		return string(b)
+	}
+	t.Run("recovers", func(t *testing.T) {
+		// Nothing may be typed for the first 200ms of the dialog.
+		old := trustInitialDelay
+		trustInitialDelay = 600 * time.Millisecond
+		t.Cleanup(func() { trustInitialDelay = old })
+		body := refuseFirstDialog + `stty min 0 time 2
+dd bs=3 count=1 of=early 2>/dev/null
+stty min 1 time 0
+dd bs=1 count=3 of=arrow1 2>/dev/null
+` + toYes + `
+sleep 0.15
+` + toNo + `
+dd bs=1 count=3 of=arrow2 2>/dev/null
+` + toYes + `
+dd bs=1 count=1 of=answered 2>/dev/null
+` + created
+		got, dir, err := start(t, body, allowed, 20*time.Second)
+		if err != nil || got.ID != "session_01AbC" {
+			t.Fatal(got, err)
+		}
+		for file, want := range map[string]string{"early": "", "arrow1": "\x1b[B", "arrow2": "\x1b[B", "answered": "\r"} {
+			if b := read(dir, file); b != want {
+				t.Fatalf("%s %q", file, b)
+			}
+		}
+	})
+	t.Run("gives up", func(t *testing.T) {
+		body := refuseFirstDialog + `for i in 1 2 3; do
+dd bs=1 count=3 2>/dev/null >>arrows
+` + toNo + `
+done
+dd bs=1 count=1 of=extra 2>/dev/null`
+		_, dir, err := start(t, body, allowed, 3*time.Second)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		if b := read(dir, "arrows"); b != strings.Repeat("\x1b[B", 3) {
+			t.Fatalf("arrows %q", b)
+		}
+		if b := read(dir, "extra"); b != "" {
 			t.Fatalf("typed %q", b)
 		}
 	})
