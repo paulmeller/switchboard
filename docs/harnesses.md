@@ -135,8 +135,8 @@ prompt flow was tested against `sb acp` with a stand-in CLI, and against fake
 agents.
 
 On 30 December 2026, real headless jobs through
-`@agentclientprotocol/claude-agent-acp` 0.120.1 completed successfully. With the
-adapter in its default mode, `sb` refused a file-write permission request
-without `--yes` and allowed one with `--yes`. In the adapter's own auto mode,
-which this version of the adapter starts in when no mode is configured, the
-adapter wrote a file without sending a permission request.
+`@agentclientprotocol/claude-agent-acp` 0.120.1 completed successfully. With
+the adapter configured in the test directory to ask for permission, `sb`
+refused a file-write permission request without `--yes` and allowed one with
+`--yes`. With no mode configured, the adapter started in auto mode and wrote a
+file without sending a permission request, even though `--yes` was not passed.
