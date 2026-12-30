@@ -7,7 +7,7 @@
 
 Let your agents do their heavy work on the AI subscriptions you already pay for.
 
-Switchboard (`sb`) gives an agent one command for all your coding harnesses and accounts: Claude Code, Codex, Antigravity, Grok, and any other harness that speaks ACP. The agent can see how much quota each account has left, start a job on the right one, and collect the result.
+Switchboard (`sb`) gives an agent one command for all your coding harnesses and accounts: Claude Code, Codex, Antigravity, Grok, and any other harness that speaks ACP. The agent can see how much quota each account has left (built-in tools only), start a job on the right one, and collect the result.
 
 Agents can drive `sb` from the shell, over MCP, or over ACP (Agent Client Protocol). ACP support is early and text-only.
 
@@ -36,6 +36,8 @@ sb jobs --json
 `--yes` lets the CLI edit files and run commands without asking, by passing its
 approval or sandbox bypass flags, so use it only where that is acceptable.
 Without it `sb` adds no bypass flag, and the run may not be able to make changes.
+A harness like Pi that doesn't ask permission can edit files either way; see
+[ACP harnesses](docs/harnesses.md).
 
 The same flags work for every tool. `sb` starts the provider's own CLI with your own sign-in. There's no proxy, no hosted service, and `sb` keeps no copy of your credentials.
 
