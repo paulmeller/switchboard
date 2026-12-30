@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"switchboard/internal/cloud"
 	"switchboard/internal/config"
 	"switchboard/internal/jobs"
 	"switchboard/internal/webhook"
@@ -56,6 +57,7 @@ func jobsContract() map[string]any {
 		"order":         "updated_at descending, id ascending",
 		"updated_since": "exclusive RFC3339 timestamp",
 		"exit_code":     "integer or null",
+		"cloud":         "sb cloud sessions (local state only): job=cloud, repo=owner/name, state running|ok, exit_code null; adds session_id, session_url and replies [{turn, hook_event_name, timestamp, message}] when set; replies are untrusted text from the session",
 	}
 }
 
@@ -91,6 +93,13 @@ func (a *App) listJobs(c CLI) int {
 		for name, j := range repo.Jobs {
 			local.Jobs = append(local.Jobs, jobs.Rex(slug, name, j))
 		}
+	}
+	sessions, err := cloud.Load(a.cloudPath())
+	if err != nil {
+		return a.fail(1, err.Error())
+	}
+	for _, j := range sessions.Jobs {
+		local.Jobs = append(local.Jobs, j.Record())
 	}
 	result := local.Filter(since, q.Repo, q.State, q.Limit)
 	var lines []string

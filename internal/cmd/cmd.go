@@ -94,7 +94,7 @@ type CLI struct {
 	Run  struct {
 		Task string `arg:"" help:"Task prompt (quote as one argument)."`
 	} `cmd:"" help:"Route a task and exec the selected tool."`
-	Jobs JobsCmd `cmd:"" help:"List recorded exec, headless and Rex jobs without contacting providers."`
+	Jobs JobsCmd `cmd:"" help:"List recorded exec, headless, Rex and cloud jobs without contacting providers."`
 	Exec struct {
 		WebhookFlags
 		Task string `arg:"" help:"Task prompt to run non-interactively on the selected CLI."`
@@ -110,7 +110,8 @@ type CLI struct {
 	Login struct {
 		Account string `arg:"" help:"Configured tool/profile (e.g. claude/client, codex/client, agy/second)."`
 	} `cmd:"" help:"Sign in to a configured account using the genuine CLI."`
-	Rex        RexCmd `cmd:"" help:"One Rex session per repo; each job is a named window. Example: sb rex run --repo myrepo --job lint -- make lint"`
+	Rex        RexCmd   `cmd:"" help:"One Rex session per repo; each job is a named window. Example: sb rex run --repo myrepo --job lint -- make lint"`
+	Cloud      CloudCmd `cmd:"" help:"Claude Code cloud sessions: start, follow up and collect replies."`
 	Statusline struct {
 		Profile string `arg:"" optional:"" help:"Optional Claude profile name (defaults to SB_ACTIVE_ACCOUNT or the profile matching CLAUDE_CONFIG_DIR; if neither resolves nothing is recorded and it exits 0)."`
 	} `cmd:"" help:"Read Claude Code statusLine JSON from stdin and record normalized rate-limit snapshots."`
@@ -140,6 +141,11 @@ type App struct {
 	acpFail    *string
 	// childDir is a headless run's working directory.
 	childDir string
+	// GitHubURL overrides the GitHub API base (tests).
+	GitHubURL string
+	// cloudSleep and cloudTimeout override sb cloud's waits (tests).
+	cloudSleep   func(context.Context, time.Duration) bool
+	cloudTimeout time.Duration
 }
 
 func Main(args []string) int {
@@ -174,7 +180,7 @@ func (a *App) fail(code int, msg string) int {
 }
 
 func normalize(args []string) []string {
-	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "jobs": true, "rex": true, "headless": true, "council": true, "critic": true}
+	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "jobs": true, "rex": true, "cloud": true, "headless": true, "council": true, "critic": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" || v == "--stop-at" || v == "--tag" || v == "--client-request-id" || v == "--machine" {
@@ -286,7 +292,11 @@ parsedVersion:
 		return a.fail(2, "a command or task is required; use sb --help")
 	}
 	name := base[0]
-	if msg := checkLaunchFlags(c, name); msg != "" {
+	launch := name
+	if name == "cloud" && len(base) > 1 {
+		launch += " " + base[1]
+	}
+	if msg := checkLaunchFlags(c, launch); msg != "" {
 		return a.fail(2, msg)
 	}
 	if name == "help" {
@@ -303,7 +313,7 @@ parsedVersion:
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row (5s under --stop-at); claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
 			"burn": "binding-window percentage points per hour over the current cycle, with at least five minutes of samples in the last hour; stop is null if after reset", "entry_keys": map[string]string{"burn_pct_per_hour": "number|null", "burn_window": "weekly|five_hour|null", "reaches_stop_at": "RFC3339 Australia/Sydney|null", "tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "blocked_reason": "out_of_credits|usage_limit|rate_limit|null; the source's own account state", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok agent stdio x.ai/billing (cached claude_usage_cache_ttl); unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
-		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "guardrails_contract": guardrailsContract(), "jobs_contract": jobsContract(), "council_contract": councilContract(), "headless_contract": headlessContract(), "critic_contract": criticContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
+		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "guardrails_contract": guardrailsContract(), "jobs_contract": jobsContract(), "cloud_contract": cloudContract(), "council_contract": councilContract(), "headless_contract": headlessContract(), "critic_contract": criticContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "acp" {
 		if c.DryRun {
@@ -471,6 +481,19 @@ parsedVersion:
 	}
 	if name == "rex" {
 		return a.rex(c, base[1:])
+	}
+	if name == "cloud" {
+		explicit := false
+		for _, step := range ctx.Path {
+			if step.Flag != nil && step.Flag.Name == "account" && !step.Resolved {
+				explicit = true
+			}
+		}
+		verb := ""
+		if len(base) > 1 {
+			verb = base[1]
+		}
+		return a.cloudCommand(c, verb, explicit)
 	}
 	if name == "statusline" {
 		return a.recordStatusline(c)

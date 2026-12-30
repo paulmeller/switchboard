@@ -137,6 +137,7 @@ named window in it, using a Rex server you provide.
 | MCP server, ACP (Agent Client Protocol) agent, job history, webhooks, agent guide | [Integrations](docs/integrations.md) |
 | Headless jobs on other ACP harnesses, such as Pi | [ACP harnesses](docs/harnesses.md) |
 | `sb rex` | [Rex](docs/rex.md) |
+| `sb cloud`: Claude Code cloud sessions and their replies | [Cloud jobs](docs/cloud.md) |
 
 Reporting commands take `--json` and `--plain` for scripts.
 

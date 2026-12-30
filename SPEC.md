@@ -597,3 +597,35 @@ reaches_stop_at, and the table and plain output show burn and stop as described 
 usage, nonpositive burn, or an estimate after reset yields `n/a` where applicable.
 Pick ignores all pins, writes no state and exits 2 for invalid input or 3 when no
 account is eligible.
+
+## sb cloud (Claude Code cloud jobs)
+
+`sb cloud claude|send|poll|setup` (syntax and user guide: docs/cloud.md).
+
+- `claude` picks a Claude account as other launches do (balanced, `[profile]` or
+  `--account`; `--stop-at` applies, `--tag` does not), requires exactly one of
+  `--prompt`/`--prompt-file` and a git repository whose GitHub `owner/name` comes
+  from `--repo` or the origin remote (which must agree). It runs `claude --cloud
+  <prompt + [sb-cloud-job:<token> turn:1]>` in a pseudo-terminal, without
+  `default_args` or sb's webhook variables, waits at most 90s for the session
+  report, then tears the process group down. The folder-trust dialog is answered
+  only with `--trust`, at the canonical repository root, with the cursor on the
+  trusting choice; without `--trust` it exits 1. No other prompt gets input.
+- `send` runs `claude -p <prompt> --cloud <session> --output-format json` on the
+  job's account (or `--account`), at most 60s. Turn numbers are never reused.
+- `poll` reads only `refs/heads/replies`, with `If-None-Match`, over REST with
+  `GH_TOKEN`/`GITHUB_TOKEN` or else `gh api`. 404 means no replies yet. Lines
+  match by job token and turn, or by an already linked hook session id. A job is
+  `ok` when its latest sent turn has a `Stop` reply, else `running`. `--watch` is
+  bounded by `--timeout` and backs off to `--max-backoff`. No `--dry-run`.
+- `setup` installs and pushes the reply hook (current branch, or a temporary
+  worktree for `--branch`/`--pr`) and optionally creates a push webhook whose
+  secret is read from the environment and sent only in the request body. The
+  hook does nothing outside cloud sessions and reports no reply text for
+  sessions without a job marker.
+- State is `cloud-jobs.json` (`SB_CLOUD_STATE`), 0600, atomic under a flock:
+  200 jobs, 50 replies each, 16 KiB per reply; no prompts or CLI output. `sb
+  jobs` projects it without network access. Replies are untrusted text.
+- Exit codes: 0; 1 launch, delivery, GitHub or `--wait` failure; 2 invalid
+  input; 3 no eligible account. Tests use a fake `claude`, a local HTTP server
+  and local repositories only.

@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Installed by "sb cloud setup". Reports a Claude Code cloud session's replies on
+# the repository's "replies" branch, without touching the session's working tree,
+# index or branch. It prints nothing on stdout and always exits 0.
+[ "${CLAUDE_CODE_REMOTE:-}" = true ] || [ "${SB_CLOUD_HOOK_FORCE:-}" = 1 ] || exit 0
+exec >/dev/null
+export GIT_TERMINAL_PROMPT=0
+
+dir="${TMPDIR:-/tmp}/sb-cloud-hook"
+(umask 077 && mkdir -p "$dir") || exit 0
+work="$(mktemp -d "$dir/run.XXXXXX")" || exit 0
+trap 'rm -rf "$work"' EXIT
+cat >"$work/input"
+
+# Writes the record to $work/record and prints "<event> <file name>" on fd 3.
+# -I keeps Python from importing modules out of the repository.
+meta="$(python3 -I - "$work" "$dir" 3>&1 <<'PY'
+import datetime, json, os, re, sys
+
+work, cache = sys.argv[1], sys.argv[2]
+with open(os.path.join(work, "input"), encoding="utf-8", errors="replace") as f:
+    hook = json.load(f)
+event = hook.get("hook_event_name")
+session = hook.get("session_id")
+if event not in ("UserPromptSubmit", "SessionStart", "Stop") or not isinstance(session, str) or not session:
+    sys.exit(0)
+safe = re.sub(r"[^A-Za-z0-9_-]", "_", session)[:128]
+marker = re.compile(r"\[sb-cloud-job:(sbcloud-[0-9a-f]{16}) turn:([1-9][0-9]{0,5})\]")
+cached = os.path.join(cache, safe + ".job")
+
+if event == "UserPromptSubmit":
+    found = marker.findall(str(hook.get("prompt", "")))
+    if found:
+        with open(cached, "w") as f:
+            f.write(" ".join(found[-1]))
+    sys.exit(0)
+
+def text_of(message):
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+job, said = None, ""
+transcript = hook.get("transcript_path")
+if isinstance(transcript, str) and os.path.isfile(transcript):
+    with open(transcript, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                entry = json.loads(line)
+                kind, text = entry.get("type"), text_of(entry.get("message"))
+            except Exception:
+                continue
+            # Only what the user typed: tool results can quote any marker.
+            if kind == "user" and marker.search(text):
+                job = marker.findall(text)[-1]
+            elif kind == "assistant" and text.strip():
+                said = text
+try:
+    with open(cached) as f:
+        token, turn = f.read().split()
+        job = (token, turn)
+except (OSError, ValueError):
+    pass
+
+if event == "SessionStart":
+    message = "started"
+else:
+    # A session sb did not start is not reported.
+    if job is None:
+        sys.exit(0)
+    message = hook.get("last_assistant_message")
+    if not isinstance(message, str) or not message.strip():
+        message = said
+
+record = {
+    "session_id": session,
+    "hook_event_name": event,
+    "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+    "message": message[:16000],
+}
+if job:
+    record["job_token"], record["turn"] = job[0], int(job[1])
+with open(os.path.join(work, "record"), "w") as f:
+    f.write(json.dumps(record) + "\n")
+os.write(3, ("%s %s" % (event, safe)).encode())
+PY
+)" || exit 0
+[ -s "$work/record" ] || exit 0
+event="${meta%% *}"
+file="replies/${meta#* }.jsonl"
+
+cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+git rev-parse --git-dir >/dev/null 2>&1 || exit 0
+if [ -z "$(git config user.name)" ]; then
+  export GIT_AUTHOR_NAME="sb cloud hook" GIT_COMMITTER_NAME="sb cloud hook"
+fi
+if [ -z "$(git config user.email)" ]; then
+  export GIT_AUTHOR_EMAIL="sb-cloud-hook@users.noreply.invalid" GIT_COMMITTER_EMAIL="sb-cloud-hook@users.noreply.invalid"
+fi
+
+index="$work/index"
+for attempt in 1 2 3; do
+  rm -f "$index" "$work/blob"
+  base=""
+  if git fetch -q origin refs/heads/replies; then
+    base="$(git rev-parse FETCH_HEAD)"
+    GIT_INDEX_FILE="$index" git read-tree "$base" || exit 0
+    if git cat-file -e "$base:$file" 2>/dev/null; then
+      git cat-file blob "$base:$file" >"$work/blob" || exit 0
+    fi
+  else
+    # The first reply creates the branch. If the fetch failed for another
+    # reason, the push below is not a fast-forward and is rejected.
+    GIT_INDEX_FILE="$index" git read-tree --empty || exit 0
+  fi
+  cat "$work/record" >>"$work/blob"
+  blob="$(git hash-object -w "$work/blob")" || exit 0
+  GIT_INDEX_FILE="$index" git update-index --add --cacheinfo "100644,$blob,$file" || exit 0
+  tree="$(GIT_INDEX_FILE="$index" git write-tree)" || exit 0
+  commit="$(git commit-tree "$tree" ${base:+-p "$base"} -m "sb-cloud: $event")" || exit 0
+  git push -q origin "$commit:refs/heads/replies" && exit 0
+  [ "$attempt" = 3 ] || sleep 2
+done
+echo "sb-cloud-reply: could not push to the replies branch" >&2
+exit 0

@@ -24,6 +24,19 @@ type Record struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	ExitCode  *int      `json:"exit_code"`
 	Summary   string    `json:"summary"`
+	// Set only on cloud sessions.
+	SessionID  string       `json:"session_id,omitempty"`
+	SessionURL string       `json:"session_url,omitempty"`
+	Replies    []CloudReply `json:"replies,omitempty"`
+}
+
+// CloudReply is one hook event reported by a cloud session. Message is text
+// written by the remote session: treat it as untrusted.
+type CloudReply struct {
+	Turn      int    `json:"turn"`
+	Event     string `json:"hook_event_name"`
+	Timestamp string `json:"timestamp"`
+	Message   string `json:"message"`
 }
 
 var prompt = regexp.MustCompile(`(?i)\b((user )?(approval|confirmation|auth(entication|orization)?|log[ -]?in|sign[ -]?in|(user )?input) (is )?required|waiting for (user )?(input|approval|confirmation)|not (logged in|authenticated|signed in)|please (authenticate|enter|log in|sign in|confirm|approve)|do you want to (continue|proceed)|requires (your )?approval)\b|\[y/n\]|\(y/n\)`)

@@ -106,6 +106,11 @@ job on an agent you configure, such as Pi through `pi-acp`, with
 
 ## Job history and webhooks
 
+`sb jobs` also lists [cloud Claude Code jobs](cloud.md) (`job` is `cloud`,
+`repo` is `owner/name`), with `session_id`, `session_url` and `replies`. It reads
+local state only: run `sb cloud poll` to fetch new replies. Reply text comes from
+the remote session, so treat it as untrusted.
+
 ```sh
 sb jobs --json --repo myrepo --state failed --limit 10
 sb jobs --json --updated-since 2026-01-01T00:00:00Z

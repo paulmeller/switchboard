@@ -1,0 +1,273 @@
+package cloud
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+	"unsafe"
+)
+
+const maxOutput = 256 << 10
+
+var (
+	// ErrTrustRequired means claude asked to trust the folder without --trust.
+	ErrTrustRequired = errors.New("claude asks to trust this folder: review the repository, then pass --trust")
+	// ErrTrustNotRoot means --trust was given below the repository root.
+	ErrTrustNotRoot = errors.New("claude asks to trust this folder: --trust is only honoured when --cwd is the repository root")
+)
+
+// Session is what claude --cloud reports about the session it created.
+type Session struct {
+	Title, ID, URL string
+}
+
+// TrustPolicy decides how the folder-trust dialog is answered.
+type TrustPolicy struct {
+	// Allowed is the user's --trust.
+	Allowed bool
+	// AtRoot says the working directory is the canonical repository root.
+	AtRoot bool
+}
+
+// Start runs argv in a pseudo-terminal until it reports a created session, then
+// stops it. The process group is always torn down before returning. ctx bounds
+// the wait.
+func Start(ctx context.Context, path string, args, env []string, dir string, trust TrustPolicy) (Session, error) {
+	master, slave, err := openPTY()
+	if err != nil {
+		return Session{}, errors.New("cannot open a pseudo-terminal")
+	}
+	defer master.Close()
+	// Wide enough that session URLs are not wrapped.
+	size := struct{ rows, cols, x, y uint16 }{50, 500, 0, 0}
+	_ = ioctl(slave, syscall.TIOCSWINSZ, unsafe.Pointer(&size))
+	cmd := exec.Command(path, args...)
+	cmd.Dir, cmd.Env = dir, env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+	err = cmd.Start()
+	slave.Close()
+	if err != nil {
+		return Session{}, errors.New("cannot start claude")
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	finished := false
+	defer func() {
+		// The group outlives its leader if claude left helpers behind.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		if !finished {
+			select {
+			case <-exited:
+			case <-time.After(500 * time.Millisecond):
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				<-exited
+			}
+		}
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}()
+
+	chunks := make(chan []byte)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		defer close(chunks)
+		for {
+			buf := make([]byte, 4096)
+			n, err := master.Read(buf)
+			if n > 0 {
+				select {
+				case chunks <- buf[:n]:
+				case <-done:
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	var raw []byte
+	var session Session
+	var answered bool
+	var grace, drain <-chan time.Time
+	arrows := 0
+	input := (<-chan []byte)(chunks)
+	// result is used once no more output is wanted.
+	result := func() (Session, error) {
+		if s, _ := parseSession(Strip(raw), true); s.ID != "" {
+			return s, nil
+		}
+		return session, fmt.Errorf("claude exited without reporting a cloud session")
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			if s, _ := parseSession(Strip(raw), true); s.ID != "" {
+				return s, nil
+			}
+			return Session{}, ctx.Err()
+		case <-grace:
+			return session, nil
+		case <-drain:
+			return result()
+		case <-exited:
+			finished, exited = true, nil
+			drain = time.After(500 * time.Millisecond)
+		case chunk, ok := <-input:
+			if !ok {
+				return result()
+			}
+			raw = append(raw, chunk...)
+			if len(raw) > maxOutput {
+				raw = raw[len(raw)-maxOutput:]
+			}
+			if session.ID != "" {
+				continue
+			}
+			text := Strip(raw)
+			if s, ok := parseSession(text, false); ok {
+				// Give claude a moment to exit by itself.
+				session, grace = s, time.After(2*time.Second)
+				continue
+			}
+			if answered || strings.Contains(text, "Created cloud session:") || !trustPrompt(text) {
+				continue
+			}
+			switch {
+			case !trust.Allowed:
+				return Session{}, ErrTrustRequired
+			case !trust.AtRoot:
+				return Session{}, ErrTrustNotRoot
+			}
+			// Press Enter only with the cursor on the trusting choice.
+			switch highlighted(text) {
+			case choiceTrust:
+				if _, err := master.WriteString("\r"); err != nil {
+					return Session{}, errors.New("cannot answer the trust prompt")
+				}
+				answered, raw = true, nil
+			case choiceRefuse:
+				if arrows < 3 {
+					arrows++
+					raw = nil // wait for the redraw
+					if _, err := master.WriteString("\x1b[A"); err != nil {
+						return Session{}, errors.New("cannot answer the trust prompt")
+					}
+				}
+			}
+		}
+	}
+}
+
+func ioctl(f *os.File, request uintptr, arg unsafe.Pointer) error {
+	conn, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var errno syscall.Errno
+	if err := conn.Control(func(fd uintptr) {
+		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, request, uintptr(arg))
+	}); err != nil {
+		return err
+	}
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+var (
+	// Cursor movement stands in for the spaces and newlines a TUI does not print.
+	cursorRight = regexp.MustCompile(`\x1b\[[0-9]*[CG]`)
+	cursorLine  = regexp.MustCompile(`\x1b\[[0-9;]*[ABEFHfd]`)
+	escapes     = regexp.MustCompile(`\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[^\[\]()]`)
+)
+
+// Strip removes ANSI escape sequences and control characters.
+func Strip(b []byte) string {
+	s := cursorRight.ReplaceAllString(string(b), " ")
+	s = cursorLine.ReplaceAllString(s, "\n")
+	s = escapes.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || r == '\r':
+			return '\n'
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func squash(s string) string {
+	return strings.ToLower(strings.Join(strings.Fields(s), ""))
+}
+
+func trustPrompt(text string) bool {
+	s := squash(text)
+	return strings.Contains(s, "yes,itrustthisfolder") || strings.Contains(s, "trustthisfolder?") || strings.Contains(s, "quicksafetycheck")
+}
+
+const (
+	choiceUnknown = iota
+	choiceTrust
+	choiceRefuse
+)
+
+var trustingChoice = regexp.MustCompile(`^(\d\.)?(yes,itrustthisfolder|trustthisfolder($|[^?]))`)
+
+// highlighted reads the option under the dialog's last cursor mark.
+func highlighted(text string) int {
+	i := strings.LastIndex(text, "❯")
+	if i < 0 {
+		return choiceUnknown
+	}
+	option := squash(text[i+len("❯"):])
+	switch {
+	case trustingChoice.MatchString(option):
+		return choiceTrust
+	case strings.HasPrefix(strings.TrimLeft(option, "0123456789."), "no,"):
+		return choiceRefuse
+	}
+	return choiceUnknown
+}
+
+var (
+	sessionURL = regexp.MustCompile(`https://claude\.ai/code/(session_[A-Za-z0-9]+)`)
+	teleportID = regexp.MustCompile(`--teleport\s+(session_[A-Za-z0-9]+)`)
+)
+
+// parseSession reads the report after "Created cloud session:". Unless complete,
+// an id at the very end of the text may still be arriving and is not accepted.
+func parseSession(text string, complete bool) (Session, bool) {
+	_, after, ok := strings.Cut(text, "Created cloud session:")
+	if !ok {
+		return Session{}, false
+	}
+	title, rest, lined := strings.Cut(after, "\n")
+	if !lined && !complete {
+		return Session{}, false
+	}
+	s := Session{Title: strings.TrimSpace(title)}
+	m := sessionURL.FindStringSubmatchIndex(rest)
+	if m == nil {
+		m = teleportID.FindStringSubmatchIndex(rest)
+	}
+	if m == nil || m[3] == len(rest) && !complete {
+		return s, false
+	}
+	s.ID = rest[m[2]:m[3]]
+	s.URL = "https://claude.ai/code/" + s.ID
+	return s, true
+}
