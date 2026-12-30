@@ -35,9 +35,7 @@ of output. This is on by default, and the next account may belong to a different
 company.
 Read [Privacy and provider terms](#privacy-and-provider-terms) first.
 
-This is real `sb` 0.1.12 output, but from **fake provider CLIs with made-up quota
-numbers**, so no accounts or quota were used. Only the Claude and Codex rows are
-shown.
+Example output (0.1.12, simulated accounts):
 
 ```console
 $ sb status --refresh
@@ -136,9 +134,9 @@ Details: [Routing](docs/routing.md), [Cooldowns and handoff](docs/handoff.md),
 ## Grok Bot
 
 `sb mcp` is a local stdio MCP server, so Grok Bot can ask which account to use,
-check quota and hand tasks to your coding CLIs. **This has not been tested inside
-the Grok Bot app.** The steps below follow xAI's public docs as of 30 December
-2026.
+check quota and hand tasks to your coding CLIs. Adding the connector inside the
+Grok Bot app wasn't tested. The connector steps follow the public Grok Bot docs
+as of 30 December 2026.
 
 ### Add the `sb mcp` connector
 
@@ -153,14 +151,14 @@ the Grok Bot app.** The steps below follow xAI's public docs as of 30 December
 You can also [ask a Bot to add it for you](https://docs.grok.com/grok-bot/computer-and-apps).
 
 Where the command runs matters, because `sb` uses the CLIs and sign-ins on that
-machine. xAI's [MCP docs](https://docs.grok.com/grok-bot/mcp) say a local
+machine. The [Grok Bot MCP docs](https://docs.grok.com/grok-bot/mcp) say a local
 command runs on the Bot's cloud computer and is available to every Bot on your
-account. Their
+account. The
 [Local Connectors announcement](https://x.com/kiaraplds/status/2135727970148847800)
-(23 December 2026) says Bots can also use MCP servers running on your own
-computer: add a custom connector, point it at a local command and choose its
-permission level. It also says such a connection is pinned to the machine where
-you added it. The docs do not yet describe local connectors separately.
+(23 December 2026) says Bots can also use MCP tools running on your own
+computer: add a custom connector (or add one in chat and confirm the approval
+card), point it at a local command or localhost server and choose its permission
+level. Each connection is pinned to the machine where you added it.
 
 `sb_exec` and `sb_council` run coding CLIs that can change files, so choose the
 permission level with that in mind. The tool list and a JSON config for other
@@ -168,31 +166,33 @@ MCP clients are in [Integrations](docs/integrations.md#mcp-server-sb-mcp).
 
 ### Run `sb` on the Bot's Linux computer
 
-The Bot's [cloud computer](https://docs.grok.com/grok-bot/security/bot-computers)
-runs Debian-based Linux and has a command line. These commands were tested on
-Debian 13 x86_64, **not on a Bot's computer**. They need Go, which may not be
-installed there.
+The simplest path is to ask the Bot to install `sb` on its
+[cloud computer](https://docs.grok.com/grok-bot/security/bot-computers), then
+ask it to run `sb` commands in its shell. For example:
+
+> Install switchboard from https://github.com/paulmeller/switchboard on your
+> computer, then run `sb status`.
+
+The alternative is the connector above, using the full path to the binary. `sb`
+runs there with Claude Code and other coding CLIs installed and signed in on
+that computer; see [Sign in](#2-sign-in-to-your-accounts).
+
+These build commands were run on a Grok Bot computer (Debian 13 x86_64). They
+need Go, which may not be installed.
 
 ```sh
-curl -fLO https://github.com/paulmeller/switchboard/archive/refs/tags/v0.1.12.tar.gz
-mkdir switchboard-src
-tar -xzf v0.1.12.tar.gz -C switchboard-src --strip-components=1
-cd switchboard-src
+git clone --depth 1 https://github.com/paulmeller/switchboard.git
+cd switchboard
+mkdir -p "$HOME/.local/bin"
 go build -o "$HOME/.local/bin/sb" ./cmd/sb
 "$HOME/.local/bin/sb" --version
 "$HOME/.local/bin/sb" mcp check
 ```
 
-If Homebrew is already there,
-`brew install paulmeller/tap/switchboard` is an alternative. It succeeded on
-Debian 13 in an isolated Homebrew prefix, which Homebrew labels a Tier 3
-(less supported) configuration.
-
-Then add the connector as above, using the full path to the binary. `sb` can only
-launch CLIs that are installed and signed in on that computer; installing and
-signing them in there has not been tried. xAI says manually installed packages
-should be treated as replaceable, and an update, Recover or Reset removes
-installed apps and packages, so be ready to reinstall.
+If Homebrew is already installed, `brew install paulmeller/tap/switchboard` also
+works. The docs say manually installed packages should be treated as
+replaceable, and an update, Recover or Reset removes installed apps and
+packages, so be ready to reinstall.
 
 ## More features
 
