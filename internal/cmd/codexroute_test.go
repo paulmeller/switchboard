@@ -226,10 +226,10 @@ func TestCodexRouteDoesNotWidenFallback(t *testing.T) {
 	a.Probe = onlyOthers
 	picks(t, a, "grok/cli", "fix bug")
 
-	pool := "default = 'agy'\n[[tool_accounts]]\nid = 'agy/work'\nlabel = 'w'\nquota_pool = 'shared'\n[[tool_accounts]]\nid = 'agy/kelly'\nlabel = 'k'\nquota_pool = 'shared'\n"
+	pool := "default = 'agy'\n[[tool_accounts]]\nid = 'agy/work'\nlabel = 'w'\nquota_pool = 'shared'\n[[tool_accounts]]\nid = 'agy/second'\nlabel = 's'\nquota_pool = 'shared'\n"
 	for name, config := range map[string]string{"off": pool, "on": pool + hopOn} {
 		t.Run(name, func(t *testing.T) {
-			src := &toolUsage{rows: map[string]usage.Data{"agy/work": weekly(99), "agy/kelly": weekly(0)}}
+			src := &toolUsage{rows: map[string]usage.Data{"agy/work": weekly(99), "agy/second": weekly(0)}}
 			a, _ := routeApp(t, config, src, "codex/work", "claude/work", "claude/personal")
 			if name == "on" {
 				picks(t, a, "codex/personal", "fix bug")

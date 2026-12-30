@@ -331,17 +331,17 @@ func TestHandoffAgyQuotaPool(t *testing.T) {
 		return out
 	}
 	t.Run("pool member never replaces the representative", func(t *testing.T) {
-		r := newHandoffRig(t, accounts("work", "kelly"), "agy/work")
+		r := newHandoffRig(t, accounts("work", "second"), "agy/work")
 		r.exec(0, "agy/work claude/work")
 		r.says("agy/work -> claude/work")
 	})
 	t.Run("exhausted representative is excluded, not replaced", func(t *testing.T) {
-		r := newHandoffRig(t, accounts("solo", "work", "kelly"), "agy/solo")
+		r := newHandoffRig(t, accounts("solo", "work", "second"), "agy/solo")
 		r.app.UsageSource = profileUsage{"agy/solo": 10, "agy/work": 99}
 		r.exec(0, "agy/solo claude/work")
 	})
 	t.Run("healthy representative is next", func(t *testing.T) {
-		r := newHandoffRig(t, accounts("solo", "work", "kelly"), "agy/solo")
+		r := newHandoffRig(t, accounts("solo", "work", "second"), "agy/solo")
 		r.app.UsageSource = profileUsage{"agy/solo": 10, "agy/work": 20}
 		r.exec(0, "agy/solo agy/work")
 		if r.received("agy/work", "flag") != "--print" {

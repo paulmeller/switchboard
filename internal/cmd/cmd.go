@@ -110,7 +110,7 @@ type CLI struct {
 	Login struct {
 		Account string `arg:"" help:"Configured tool/profile (e.g. claude/client, codex/client, agy/second)."`
 	} `cmd:"" help:"Sign in to a configured account using the genuine CLI."`
-	Rex        RexCmd `cmd:"" help:"One Rex session per repo; each job is a named window. Example: sb rex run --repo borderproof --job lint -- make lint"`
+	Rex        RexCmd `cmd:"" help:"One Rex session per repo; each job is a named window. Example: sb rex run --repo myrepo --job lint -- make lint"`
 	Statusline struct {
 		Profile string `arg:"" optional:"" help:"Optional Claude profile name (defaults to SB_ACTIVE_ACCOUNT or the profile matching CLAUDE_CONFIG_DIR; if neither resolves nothing is recorded and it exits 0)."`
 	} `cmd:"" help:"Read Claude Code statusLine JSON from stdin and record normalized rate-limit snapshots."`

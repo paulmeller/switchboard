@@ -47,7 +47,7 @@ func TestQuoteRoundTrip(t *testing.T) {
 }
 
 func TestValidation(t *testing.T) {
-	for s, want := range map[string]bool{"borderproof": true, "a-1": true, "": false, "-a": false, "A": false, "a_b": false} {
+	for s, want := range map[string]bool{"myrepo": true, "a-1": true, "": false, "-a": false, "A": false, "a_b": false} {
 		if ValidSlug(s) != want {
 			t.Fatalf("slug %q", s)
 		}
