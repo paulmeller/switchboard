@@ -133,3 +133,10 @@ and with "authentication required" with Pi 1.12.0 installed. `sb` reported both
 and exited 1. A prompt turn on a signed-in Pi has not been tested. The full
 prompt flow was tested against `sb acp` with a stand-in CLI, and against fake
 agents.
+
+On 30 December 2026, real headless jobs through
+`@agentclientprotocol/claude-agent-acp` 0.120.1 completed successfully. With the
+adapter in its default mode, `sb` refused a file-write permission request
+without `--yes` and allowed one with `--yes`. In the adapter's own auto mode,
+which this version of the adapter starts in when no mode is configured, the
+adapter wrote a file without sending a permission request.
