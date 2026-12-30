@@ -98,6 +98,12 @@ session receives -32002 "session not found" with the requested `sessionId` in er
   mode; some CLIs print little until the end, so chunks can arrive late or in one piece.
 - One prompt at a time per session.
 
+## Run other agents as ACP harnesses
+
+The other direction also works: `sb` can be the ACP client and run a headless
+job on an agent you configure, such as Pi through `pi-acp`, with
+`sb headless <name> --prompt-file task.md`. See [ACP harnesses](harnesses.md).
+
 ## Job history and webhooks
 
 ```sh

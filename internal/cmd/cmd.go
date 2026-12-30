@@ -101,7 +101,7 @@ type CLI struct {
 	} `cmd:"" help:"Route a task and run the selected CLI in headless/print mode; on a limit hit, hand off to the next account ([handoff])."`
 	Council  CouncilCmd  `cmd:"" help:"Run one prompt in parallel across tools and compare replies."`
 	Critic   CriticCmd   `cmd:"" help:"Build and review locally for up to two rounds."`
-	Headless HeadlessCmd `cmd:"" help:"Run a prompt file unattended on claude, codex, agy or grok with one set of flags; --dry-run prints the translated command."`
+	Headless HeadlessCmd `cmd:"" help:"Run a prompt file unattended on claude, codex, agy, grok or an ACP harness; --dry-run prints the translated command."`
 	Cooldown struct {
 		Account  string        `arg:"" help:"tool/profile"`
 		Duration time.Duration `help:"Local cooldown duration after a 429." default:"1h"`
@@ -433,6 +433,7 @@ parsedVersion:
 				}
 			}
 		}
+		a.harnessChecks(conf, add)
 		if e := a.emit(c, map[string]any{"checks": checks}, lines); e != 0 {
 			return e
 		}

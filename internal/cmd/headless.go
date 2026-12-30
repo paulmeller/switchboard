@@ -18,11 +18,11 @@ import (
 // HeadlessCmd is one set of flags for every tool's unattended mode.
 type HeadlessCmd struct {
 	WebhookFlags
-	Family     string `arg:"" help:"claude, codex, agy or grok."`
+	Family     string `arg:"" help:"claude, codex, agy, grok or a configured ACP harness."`
 	Profile    string `arg:"" optional:"" help:"Configured profile to pin (default: balance the family)."`
 	CWD        string `name:"cwd" help:"Working directory of the run (default: current)."`
 	PromptFile string `name:"prompt-file" help:"File holding the prompt, or - for stdin (required)."`
-	Yes        bool   `help:"Let the tool act without asking: pass its approval or sandbox bypass flags."`
+	Yes        bool   `help:"Let the tool act without asking: pass its approval or sandbox bypass flags (ACP harness: approve its permission requests)."`
 	Model      string `help:"Model for the run."`
 }
 
@@ -84,7 +84,8 @@ func (a *App) headless(c CLI, accountFlag bool) int {
 	h := c.Headless
 	family := h.Family
 	if family != "claude" && family != "codex" && family != "agy" && family != "grok" {
-		return a.fail(2, "invalid family; use claude, codex, agy or grok")
+		// Any other name is an ACP harness or invalid.
+		return a.headlessHarness(c, accountFlag)
 	}
 	if h.PromptFile == "" {
 		return a.fail(2, "--prompt-file is required (use - for stdin)")
@@ -247,6 +248,7 @@ func (a *App) headlessDryRun(c CLI, job *headlessJob, spec provider.Spec, d deci
 func headlessContract() map[string]any {
 	return map[string]any{
 		"usage":   "sb headless <claude|codex|agy|grok> [profile] --prompt-file FILE|- [--cwd DIR] [--yes] [--model M]",
+		"harness": "sb headless <[[acp_harnesses]] name> --prompt-file FILE|- [--cwd DIR] [--yes]: sb is the ACP client; dry run has prompt_via acp and profile empty; --yes approves ACP permission requests, else they are cancelled; exit 0 end_turn, 1 failure or early stop, 2 invalid input, 3 under --stop-at (usage unknown), 128+signal",
 		"claude":  "claude -p [--dangerously-skip-permissions] [--model M], prompt on stdin",
 		"codex":   "codex exec --cd DIR [--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check] [-m M] -, prompt on stdin",
 		"agy":     "agy --disable-slash-commands [--dangerously-skip-permissions | --mode plan] [--model M] --print PROMPT",

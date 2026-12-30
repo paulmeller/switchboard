@@ -166,6 +166,7 @@ type Config struct {
 	Accounts              map[string]Criteria `toml:"accounts"`
 	Rules                 []Rule              `toml:"rules"`
 	ToolAccounts          []ToolAccount       `toml:"tool_accounts"`
+	ACPHarnesses          []ACPHarness        `toml:"acp_harnesses"`
 	// Registry is derived from ToolAccounts: built-in Claude/Codex accounts,
 	// then configured Antigravity accounts or the implicit agy/personal.
 	Registry provider.Registry `toml:"-"`
@@ -397,6 +398,9 @@ func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config
 		if override.Model != "" {
 			c.Classifier.Model = override.Model
 		}
+	}
+	if e = validateHarnesses(c.ACPHarnesses); e != nil {
+		return c, e
 	}
 	if e = c.Webhook.Validate(); e != nil {
 		return c, e
