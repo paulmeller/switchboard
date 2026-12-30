@@ -45,7 +45,7 @@ The same flags work for every tool. `sb` starts the provider's own CLI with your
 - **Build and review.** `sb critic` has one model do the work and another review it, for up to two rounds, before anything comes back to your agent.
 - **Wake-ups instead of polling.** `sb` can call a webhook when a job finishes, fails or needs input.
 - **Safe retries.** Give an `sb exec` or `sb rex run` job a request ID and a retry returns the original result instead of running it twice.
-- **Several accounts per provider.** `sb` balances work across them, and can move an unpinned job to another account when one hits its limit (`sb exec` jobs can also move to another provider).
+- **Work spread across accounts.** Add several accounts for the same provider and `sb` stripes jobs across them. It uses quota that's about to reset first, then the account with the most room left. If an account hits its limit mid-job, `sb` can continue the job on another one.
 - **One binary, no desktop app.** Run it on your agent's own computer, or connect to it on your Mac over MCP.
 
 ## Grok Bot
