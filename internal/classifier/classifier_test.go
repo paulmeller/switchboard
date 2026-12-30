@@ -52,7 +52,7 @@ func TestJevWireAndFallback(t *testing.T) {
 					if criteria["codex"].(map[string]any)["what"] != "Custom implementation" {
 						t.Fatal("override missing on wire")
 					}
-					if strings.Contains(string(encoded), "Coding account") || strings.Contains(string(encoded), "Five V") || strings.Contains(string(encoded), "BorderProof") || strings.Contains(string(encoded), "/work") || strings.Contains(string(encoded), "personal") {
+					if strings.Contains(string(encoded), "Coding account") || strings.Contains(string(encoded), "Example Company") || strings.Contains(string(encoded), "ExampleProject") || strings.Contains(string(encoded), "/work") || strings.Contains(string(encoded), "personal") {
 						t.Fatal("generic criteria")
 					}
 					for _, value := range questions["difficulty"].(map[string]any)["criteria"].([]any) {
