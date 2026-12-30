@@ -170,3 +170,14 @@ briefing_max_bytes = 8192 # 1024..65536; the original task is never cut
 # secret_env = "SB_WEBHOOK_SECRET"
 # timeout = "5s" # positive, at most 30s
 # events = ["finished", "failed", "needs_input"] # omitted or empty sends all
+
+# ACP harnesses: agents sb runs headless jobs on as an ACP client, with
+# `sb headless <name> --prompt-file FILE`. Always chosen by name: never routed
+# to, never a fallback and never part of a handoff. Quota is unknown, so
+# --stop-at refuses them. command is an argv array run without a shell; keep
+# keys out of it (--dry-run prints it) and sign in with the harness's own tools.
+# timeout bounds one run (default 30m, at most 24h). See docs/harnesses.md.
+# [[acp_harnesses]]
+# name = "pi"
+# command = ["pi-acp"]  # https://github.com/svkozak/pi-acp
+# timeout = "30m"

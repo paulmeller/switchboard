@@ -7,7 +7,7 @@
 
 Let your agents do their heavy work on the AI subscriptions you already pay for.
 
-Switchboard (`sb`) gives an agent one command for all your Claude Code, Codex, Antigravity and Grok accounts. The agent can see how much quota each account has left, start a job on the right one, and collect the result.
+Switchboard (`sb`) gives an agent one command for all your coding harnesses and accounts: Claude Code, Codex, Antigravity, Grok, and any other harness that speaks ACP. The agent can see how much quota each account has left, start a job on the right one, and collect the result.
 
 Agents can drive `sb` from the shell, over MCP, or over ACP (Agent Client Protocol). ACP support is early and text-only.
 
@@ -133,6 +133,7 @@ named window in it, using a Rex server you provide.
 | Automatic cooldowns and mid-task handoff | [Cooldowns and handoff](docs/handoff.md) |
 | `sb headless`, `sb council`, `sb critic`, request IDs, exit codes | [Running jobs](docs/running.md) |
 | MCP server, ACP (Agent Client Protocol) agent, job history, webhooks, agent guide | [Integrations](docs/integrations.md) |
+| Headless jobs on other ACP harnesses, such as Pi | [ACP harnesses](docs/harnesses.md) |
 | `sb rex` | [Rex](docs/rex.md) |
 
 Reporting commands take `--json` and `--plain` for scripts.

@@ -225,6 +225,48 @@ family commands. An argument prompt is visible in the local process list.
 `<prompt>`) or, with `--json`, `dry_run`, `tool`, `profile`, `reason`, `cwd`,
 `command`, `prompt_via`, `prompt_file`, `approvals_bypassed` and `id`.
 
+## ACP harnesses (outbound ACP client, v1)
+
+`[[acp_harnesses]]` entries (`name`, `command`, optional `timeout`; unknown keys
+rejected) declare ACP agents that `sb headless <name> --prompt-file FILE|-
+[--cwd DIR] [--yes]` runs as an ACP client (`internal/acpclient`, separate from
+`sb acp`). `name` matches `[a-z][a-z0-9_-]{0,63}`, is unique and is not a
+built-in tool or an `sb` command. `command` is a non-empty argv of at
+most 64 entries of at most 4096 bytes, without NUL, executed without a shell;
+its program is a PATH name, absolute or `~/`. `timeout` defaults to 30m, at most
+24h. sb holds no harness credentials.
+
+The harness is selected only by name. It is never routed to, a fallback, part of
+`allow_metered_fallback`, or a handoff source or target. Its quota is unknown,
+so `--stop-at` refuses it (exit 3, also in dry runs). A profile, `--account`,
+`--model` and `--tag` are exit 2.
+
+Flow: `initialize` (protocol version 1; fs read/write and terminal false),
+`session/new` (`cwd`, empty `mcpServers`), `session/prompt` (one text block).
+`agent_message_chunk` text goes to stdout, with a final newline added if absent;
+other updates are dropped, harness stderr goes to stderr, and non-JSON stdout
+lines are ignored with one note. `session/request_permission` is answered
+`cancelled` unless `--yes`, which selects `allow_once`, else `allow_always`.
+Other agent requests get -32601. sb cannot restrict a harness that acts without
+asking.
+
+Exit 0 on `end_turn`; 1 on any other stop reason, a launch, protocol or
+authentication failure or a timeout; 128+n on SIGINT, SIGQUIT, SIGTERM or
+SIGHUP. Setup is bounded to 60s, the run to `timeout`, each incoming line to
+8 MiB and shutdown steps to 2s. The harness runs in its own process group:
+`session/cancel` if a prompt is in flight, stdin closed, then SIGTERM and SIGKILL
+to the group.
+
+The harness environment is sb's without the webhook URL and signing key,
+`SB_ACTIVE_ACCOUNT`, `CLAUDE_OAUTH_TOKEN_1`, `CLAUDE_OAUTH_TOKEN_2` and
+configured `token_env` names. `--dry-run` launches nothing; `--json` has the
+headless dry-run keys with `profile` empty and `prompt_via` `acp`. Runs are
+recorded in jobs and webhooks as headless runs and in the decision log with
+`family` the harness name, empty `account`, no label and no task text.
+`sb doctor` checks each command is found. Harnesses are not in status, usage,
+pick, models, login, cooldown, council, critic, MCP tools or `sb acp`.
+See docs/harnesses.md.
+
 ## Guardrails and model discovery
 
 `--stop-at P`, `--tag NAME` and `--no-model-check` are sb flags for the launch
