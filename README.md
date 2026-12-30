@@ -7,7 +7,7 @@
 
 Let your agents do their heavy work on the AI subscriptions you already pay for.
 
-Switchboard (`sb`) gives an agent one command for all your Claude Code, Codex, Antigravity and Grok accounts. The agent can see how much quota each account has left, start a job on the right one, and collect the result.
+Switchboard (`sb`) gives an agent one command for all your coding harnesses and accounts: Claude Code, Codex, Antigravity and Grok. The agent can see how much quota each account has left, start a job on the right one, and collect the result.
 
 Agents can drive `sb` from the shell, over MCP, or over ACP (Agent Client Protocol). ACP support is early and text-only.
 
