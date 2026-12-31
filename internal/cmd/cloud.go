@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -49,6 +50,10 @@ type CloudCmd struct {
 		MaxBackoff time.Duration `help:"Longest --watch wait while nothing changes." default:"60s"`
 		Timeout    time.Duration `help:"Longest --watch run (at most 24h)." default:"5m"`
 	} `cmd:"" help:"Collect replies from each repository's replies branch."`
+	Clean struct {
+		CWD  string `name:"cwd" help:"Directory inside the git repository (default: current)."`
+		Repo string `help:"GitHub OWNER/NAME (default: from the origin remote)."`
+	} `cmd:"" help:"Remove old reply files from the replies branch. Cloud sessions are not archived or deleted."`
 	Setup struct {
 		CWD              string `name:"cwd" help:"Directory inside the git repository (default: current)."`
 		Repo             string `help:"GitHub OWNER/NAME (default: from the origin remote)."`
@@ -77,6 +82,12 @@ const (
 	cloudSendTimeout   = 60 * time.Second
 	cloudMaxBackoff    = time.Minute
 	cloudWebhookEnv    = "SB_CLOUD_WEBHOOK_SECRET"
+	cloudCleanTimeout  = 5 * time.Minute
+	// cloudNameMax is claude's cap on a session name, in characters.
+	cloudNameMax = 200
+	// cloudNamePlaceholder stands for the prompt's first line in dry runs.
+	cloudNamePlaceholder = "sb: <first line of prompt>"
+	cloudSessionsNote    = "Cloud sessions are not archived or deleted (the claude CLI cannot): archive them by hand in the Claude app."
 )
 
 func (a *App) cloudPath() string {
@@ -91,6 +102,8 @@ func (a *App) cloudCommand(c CLI, sub string, accountFlag bool) int {
 		return a.cloudSend(c, accountFlag)
 	case "poll":
 		return a.cloudPoll(c)
+	case "clean":
+		return a.cloudClean(c)
 	case "setup":
 		return a.cloudSetup(c)
 	}
@@ -232,21 +245,21 @@ func (a *App) cloudClaude(c CLI, accountFlag bool) int {
 		d.Label = &decision.Label{Family: "claude", Account: pick.ID()}
 	}
 	spec := conf.Registry.Spec(pick)
-	args := []string{"--cloud", full}
+	args := []string{"--name", sessionName(prompt, repo), "--cloud", full}
 	if strings.HasPrefix(full, "-") {
-		args = []string{"--cloud=" + full}
+		args = []string{"--name", args[1], "--cloud=" + full}
 	}
 	if c.DryRun {
 		if _, err := provider.Launch(spec, args, a.Home, env, true, nil); err != nil {
 			a.logDecision(c, conf, d)
 			return a.fail(1, err.Error())
 		}
-		command := []string{"claude", "--cloud", cloud.Mark("<prompt>", token, 1)}
+		command := []string{"claude", "--name", cloudNamePlaceholder, "--cloud", cloud.Mark("<prompt>", token, 1)}
 		result := map[string]any{"dry_run": true, "account": pick.ID(), "reason": reason, "repo": repo, "cwd": cwd, "job_token": token, "command": command, "trust": q.Trust}
 		if id := a.logDecision(c, conf, d); id != "" {
 			result["id"] = id
 		}
-		return a.emit(c, result, []string{pick.ID() + "\t" + repo + "\t" + token + "\tcd " + shellQuote(cwd) + " && claude --cloud '<prompt> [sb-cloud-job:" + token + " turn:1]'"})
+		return a.emit(c, result, []string{pick.ID() + "\t" + repo + "\t" + token + "\tcd " + shellQuote(cwd) + " && claude --name '" + cloudNamePlaceholder + "' --cloud '<prompt> [sb-cloud-job:" + token + " turn:1]'"})
 	}
 	path := a.cloudPath()
 	// An unwritable job state must be found before a session is started.
@@ -298,6 +311,24 @@ func (a *App) cloudClaude(c CLI, accountFlag bool) int {
 		return a.fail(1, err.Error()+"; the session was created: "+session.URL)
 	}
 	return a.cloudFinish(ctx, c, gh, job, 1, q.CloudWait)
+}
+
+var jobMarker = regexp.MustCompile(`\[?sb-cloud-job:[^\]\s]*( turn:[0-9]+)?\]?|sbcloud-[0-9a-f]{16}`)
+
+// sessionName titles the cloud session after the prompt's first non-empty line,
+// without control characters or job markers; the repository name if none is left.
+func sessionName(prompt, repo string) string {
+	name := ""
+	for _, line := range strings.FieldsFunc(prompt, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if name = strings.TrimSpace(terminalSafe(jobMarker.ReplaceAllString(line, ""))); name != "" {
+			break
+		}
+	}
+	if name == "" {
+		_, name, _ = strings.Cut(repo, "/")
+	}
+	r := []rune("sb: " + name)
+	return strings.TrimSpace(string(r[:min(len(r), cloudNameMax)]))
 }
 
 // terminalEnv gives claude a usable terminal type inside the pseudo-terminal.
@@ -769,6 +800,63 @@ func (a *App) cloudSetup(c CLI) int {
 	return a.emit(c, result, lines)
 }
 
+func (a *App) cloudClean(c CLI) int {
+	q := c.Cloud.Clean
+	if q.Repo != "" && !cloud.ValidRepo(q.Repo) {
+		return a.fail(2, "--repo must be owner/name")
+	}
+	conf, err := a.loadConfig(c)
+	if err != nil {
+		return a.fail(2, err.Error())
+	}
+	env := a.cloudEnv(conf.Webhook, "")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	repo := q.Repo
+	// --repo alone needs no checkout.
+	if repo == "" || q.CWD != "" {
+		cwd, err := cloudCwd(q.CWD)
+		if err != nil {
+			return a.fail(2, err.Error())
+		}
+		if repo, err = (cloud.Git{Dir: cwd, Env: env}).Repo(ctx, q.Repo); err != nil {
+			return a.fail(2, err.Error())
+		}
+	}
+	gh, err := a.github(env)
+	if err != nil {
+		return a.fail(2, err.Error())
+	}
+	bounded, cancel := context.WithTimeout(ctx, cloudCleanTimeout)
+	defer cancel()
+	result, err := cloud.Clean(bounded, gh, a.cloudPath(), repo, c.DryRun)
+	if err != nil {
+		return a.fail(1, err.Error())
+	}
+	verb := "removed"
+	if c.DryRun {
+		verb = "would_remove"
+	}
+	lines := []string{}
+	for _, f := range result.Removed {
+		lines = append(lines, verb+"\t"+terminalSafe(f.Path)+"\t"+f.Reason)
+	}
+	for _, f := range result.Kept {
+		lines = append(lines, "kept\t"+terminalSafe(f.Path)+"\t"+f.Reason)
+	}
+	switch result.Status {
+	case "no_branch":
+		lines = append(lines, "nothing to remove: there is no replies branch")
+	case "nothing_to_remove":
+		lines = append(lines, "nothing to remove: no reply file is safe to delete")
+	}
+	lines = append(lines, cloudSessionsNote)
+	return a.emit(c, struct {
+		cloud.CleanResult
+		Note string `json:"note"`
+	}{result, cloudSessionsNote}, lines)
+}
+
 // createWebhook adds a push webhook. The secret travels only in the body.
 func createWebhook(ctx context.Context, gh cloud.GitHub, repo, target, secret string) (string, error) {
 	body, err := json.Marshal(map[string]any{"name": "web", "active": true, "events": []string{"push"}, "config": map[string]string{"url": target, "content_type": "json", "secret": secret, "insecure_ssl": "0"}})
@@ -795,15 +883,18 @@ func cloudContract() map[string]any {
 			"sb cloud claude [profile] [--cwd DIR] [--repo OWNER/NAME] (--prompt TEXT | --prompt-file FILE|-) [--trust] [--wait] [--timeout 5m] [--poll-interval 5s]",
 			"sb cloud send <id> (--prompt TEXT | --prompt-file FILE|-) [--wait] [--timeout 5m] [--poll-interval 5s]",
 			"sb cloud poll [--repo OWNER/NAME] [--job ID] [--watch] [--interval 5s] [--max-backoff 60s] [--timeout 5m]",
+			"sb cloud clean [--repo OWNER/NAME] [--cwd DIR] [--dry-run]",
 			"sb cloud setup [--cwd DIR] [--repo OWNER/NAME] [--pr] [--branch NAME] [--webhook-url URL] [--webhook-secret-env VAR]",
 		},
-		"job":    job,
-		"states": []string{"running", "ok"},
-		"reply":  []string{"turn", "hook_event_name", "timestamp", "message"},
-		"poll":   map[string]any{"fields": []string{"repos", "jobs"}, "repo_fields": []string{"repo", "status", "new_replies", "skipped"}, "skipped_fields": []string{"path", "size"}, "status": []string{"updated", "not_modified", "no_branch", "error", "incomplete"}},
-		"setup":  []string{"dry_run", "repo", "files", "branch", "pr", "pull_request (URL|null)", "webhook (created|exists|null; dry run: {url, events}|null)"},
-		"exit":   "0 success; 1 launch, delivery, GitHub or --wait failure (the job stays tracked); 2 invalid input; 3 no eligible account",
-		"limits": "prompt argument 100 KiB; reply file 5 MiB; reply 16 KiB; 50 replies per job; 200 jobs",
+		"job":          job,
+		"session_name": "sb cloud claude passes --name 'sb: <first non-empty prompt line>' (at most 200 characters)",
+		"clean":        map[string]any{"fields": []string{"repo", "status", "dry_run", "removed", "kept", "commit", "note"}, "file_fields": []string{"path", "reason"}, "status": []string{"removed", "would_remove", "nothing_to_remove", "no_branch"}, "sessions": cloudSessionsNote},
+		"states":       []string{"running", "ok"},
+		"reply":        []string{"turn", "hook_event_name", "timestamp", "message"},
+		"poll":         map[string]any{"fields": []string{"repos", "jobs"}, "repo_fields": []string{"repo", "status", "new_replies", "skipped"}, "skipped_fields": []string{"path", "size"}, "status": []string{"updated", "not_modified", "no_branch", "error", "incomplete"}},
+		"setup":        []string{"dry_run", "repo", "files", "branch", "pr", "pull_request (URL|null)", "webhook (created|exists|null; dry run: {url, events}|null)"},
+		"exit":         "0 success; 1 launch, delivery, GitHub or --wait failure (the job stays tracked); 2 invalid input; 3 no eligible account",
+		"limits":       "prompt argument 100 KiB; reply file 5 MiB; reply 16 KiB; 50 replies per job; 200 jobs",
 	}
 }
 

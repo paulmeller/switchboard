@@ -33,6 +33,11 @@ type fakeGitHub struct {
 	status int // for POST hooks
 	// onRef, when set, runs before a ref request is answered.
 	onRef func(*http.Request)
+	// Git objects posted by clean. onPatch runs before a ref update is judged.
+	deletes []string
+	parents []string
+	patches []string
+	onPatch func()
 }
 
 func (f *fakeGitHub) set(path, content string) {
@@ -85,6 +90,45 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/replies", "object": map[string]string{"sha": sha(f.rev)}})
+	case strings.HasPrefix(path, "git/commits/"):
+		_ = json.NewEncoder(w).Encode(map[string]any{"tree": map[string]string{"sha": sha(500000 + f.rev)}})
+	case path == "git/trees" && r.Method == "POST":
+		var in struct {
+			Base string           `json:"base_tree"`
+			Tree []map[string]any `json:"tree"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.deletes = nil
+		for _, e := range in.Tree {
+			if v, ok := e["sha"]; ok && v == nil && in.Base == sha(500000+f.rev) {
+				f.deletes = append(f.deletes, e["path"].(string))
+			}
+		}
+		w.WriteHeader(201)
+		_ = json.NewEncoder(w).Encode(map[string]string{"sha": sha(600000)})
+	case path == "git/commits" && r.Method == "POST":
+		var in struct {
+			Parents []string `json:"parents"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.parents = in.Parents
+		w.WriteHeader(201)
+		_ = json.NewEncoder(w).Encode(map[string]string{"sha": sha(700000)})
+	case path == "git/refs/heads/replies" && r.Method == "PATCH":
+		body, _ := io.ReadAll(r.Body)
+		f.patches = append(f.patches, string(body))
+		if f.onPatch != nil {
+			f.onPatch()
+		}
+		// Only a fast-forward of the current tip is accepted.
+		if !slices.Equal(f.parents, []string{sha(f.rev)}) {
+			w.WriteHeader(422)
+			return
+		}
+		for _, name := range f.deletes {
+			delete(f.files, name)
+		}
+		f.rev++
 	case strings.HasPrefix(path, "git/trees/"):
 		tree := []map[string]any{}
 		for _, name := range names {
@@ -242,6 +286,9 @@ func TestCloudClaude(t *testing.T) {
 	if dry["account"] != "claude/work" || dry["repo"] != "O/R" || dry["cwd"] != sub || strings.Contains(r.out.String(), "private task") || !strings.HasPrefix(dry["job_token"].(string), "sbcloud-") {
 		t.Fatal(r.out.String())
 	}
+	if command := dry["command"].([]any); command[1] != "--name" || command[2] != "sb: <first line of prompt>" {
+		t.Fatal(command)
+	}
 	if r.read(calls) != "" {
 		t.Fatal("dry run launched claude")
 	}
@@ -268,12 +315,20 @@ func TestCloudClaude(t *testing.T) {
 	if got["session_id"] != "session_01" || got["session_url"] != "https://claude.ai/code/session_01" || got["state"] != "running" || job.Account != "claude/personal" || job.Title != "Fix it" || job.Turn != 1 || job.NextTurn != 2 || job.Repo != "o/r" {
 		t.Fatal(r.out.String())
 	}
-	want := "account=claude/personal\nleak=\n<--cloud>\n<do it\n\n[sb-cloud-job:" + job.Token + " turn:1]>\n"
+	want := "account=claude/personal\nleak=\n<--name>\n<sb: do it>\n<--cloud>\n<do it\n\n[sb-cloud-job:" + job.Token + " turn:1]>\n"
 	if r.read(calls) != want || strings.TrimSpace(r.read(filepath.Join(r.home, "pwd"))) != r.repo {
 		t.Fatalf("argv %q", r.read(calls))
 	}
 	if strings.Contains(r.read(r.app.cloudPath()), "do it") {
 		t.Fatal("prompt stored")
+	}
+	// A prompt starting with a dash is still one argument, after the name.
+	if err := os.Remove(calls); err != nil {
+		t.Fatal(err)
+	}
+	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--trust", "--prompt=-v flag\nmore")
+	if got := r.read(calls); !strings.Contains(got, "<--name>\n<sb: -v flag>\n<--cloud=-v flag\nmore\n\n[sb-cloud-job:") {
+		t.Fatalf("argv %q", got)
 	}
 }
 

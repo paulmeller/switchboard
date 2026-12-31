@@ -600,12 +600,13 @@ account is eligible.
 
 ## sb cloud (Claude Code cloud jobs)
 
-`sb cloud claude|send|poll|setup` (syntax and user guide: docs/cloud.md).
+`sb cloud claude|send|poll|clean|setup` (syntax and user guide: docs/cloud.md).
 
 - `claude` picks a Claude account as other launches do (balanced, `[profile]` or
   `--account`; `--stop-at` applies, `--tag` does not), requires exactly one of
   `--prompt`/`--prompt-file` and a git repository whose GitHub `owner/name` comes
-  from `--repo` or the origin remote (which must agree). It runs `claude --cloud
+  from `--repo` or the origin remote (which must agree). It runs `claude --name
+  <name> --cloud
   <prompt + [sb-cloud-job:<token> turn:1]>` in a pseudo-terminal, without
   `default_args` or sb's webhook variables, waits at most 90s for the session
   report, then tears the process group down. The folder-trust dialog is answered
@@ -632,6 +633,20 @@ account is eligible.
   names the file. `--watch` is bounded by `--timeout` and backs off to
   `--max-backoff`. A poll cut short (timeout or interrupt) before one whole round
   exits 1 and marks unread repositories `incomplete`. No `--dry-run`.
+  The name is `sb: ` plus the first non-empty prompt line, trimmed, without
+  control characters or job markers (the repository name if none is left), at
+  most 200 characters. Dry runs show a placeholder for the line.
+- `clean` removes reply files from `replies`: only those whose every line is a
+  stored reply of a finished local job (latest turn answered, no send pending
+  with unknown outcome) and which hold nothing of its latest turn or latest
+  reply. All other files are kept, and the branch is never emptied; with one file
+  per session there is usually nothing to remove (exit 0). It commits on the
+  current tip through the Git data API and updates the ref with `force: false`,
+  replanning on rejection (three attempts). It touches no other ref and no local
+  state. `--dry-run` only reads. Output (`repo`, `status`, `dry_run`, `removed`,
+  `kept`, `commit`, `note`) gives a reason per file. Cloud sessions are never
+  archived or deleted: there is no documented CLI way, so it is done by hand in
+  the Claude app.
 - `setup` installs and pushes the reply hook (current branch, or a temporary
   worktree for `--branch`/`--pr`) and optionally creates a push webhook whose
   secret is read from the environment and sent only in the request body. The
@@ -640,7 +655,8 @@ account is eligible.
   directory (under `XDG_RUNTIME_DIR`, else `HOME`, else `/tmp` with the uid) and
   does nothing if that path is a symlink, foreign-owned or group/world-writable.
 - State is `cloud-jobs.json` (`SB_CLOUD_STATE`), 0600, atomic under a flock:
-  200 jobs, 50 replies each, 16 KiB per reply, 5 MiB per reply file; no prompts or CLI output. `sb
+  200 jobs, 50 replies each, 16 KiB per reply, 5 MiB per reply file; no prompts or
+  CLI output, except a reported session title, which can echo the name above. `sb
   jobs` projects it without network access. Replies are untrusted text.
 - Exit codes: 0; 1 launch, delivery, GitHub or `--wait` failure; 2 invalid
   input; 3 no eligible account. Tests use a fake `claude`, a local HTTP server

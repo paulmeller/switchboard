@@ -22,14 +22,60 @@ sb cloud poll --job <id> --watch --timeout 30m
 
 # 4. See every job, local and cloud.
 sb jobs --json
+
+# 5. Prune old reply files from the replies branch.
+sb cloud clean --cwd ~/code/app --dry-run
+sb cloud clean --cwd ~/code/app
 ```
 
 `<id>` is the sb job id, the job token (`sbcloud-…`) or the Claude session id.
 The cloud session works from the repository on GitHub, so push what it needs,
 including the hook (merge the pull request from `--pr`), before starting it.
 
-`--dry-run` on `claude`, `send` and `setup` shows the account, repository,
+`--dry-run` on `claude`, `send`, `clean` and `setup` shows the account, repository,
 command and planned changes without launching or writing job state.
+
+## Session names
+
+`sb cloud claude` passes `--name 'sb: <job name>'`, so sessions sb started are
+easy to pick out in the Claude app. The job name is the first non-empty line of
+the prompt, without control characters or job markers, or the repository name if
+nothing is left; the whole name is at most 200 characters. That line is therefore
+visible as the session title, and is saved in `cloud-jobs.json` if `claude`
+reports it back. `--dry-run` shows a placeholder instead of the line.
+Follow-ups do not rename the session.
+
+## Cleaning up
+
+`sb cloud clean [--repo OWNER/NAME] [--cwd DIR] [--dry-run] [--json]` removes old
+reply files from the `replies` branch. `--repo` alone needs no checkout.
+
+A file is removed only if all of these hold:
+
+- every line in it is a reply of a finished local job of that repository (latest
+  sent turn answered, and no send with an unknown outcome pending);
+- every such reply is stored in the local job record (run `sb cloud poll` first);
+- it holds nothing of the job's latest turn or latest reply.
+
+Everything else is kept: files of running jobs, each job's latest reply file,
+files from other machines or unknown sessions, mixed or unrecognised content,
+files over the size limit, and anything that is not `replies/*.jsonl`. The branch
+is never left empty.
+
+The hook writes one file per session, with all its turns, so a session's file
+normally holds its latest reply and is kept. Expect "nothing to remove" (exit 0)
+unless a job has replies in more than one file.
+
+The removal is one ordinary commit whose parent is the current branch tip, made
+with GitHub's Git data API and a non-forced ref update. If the branch moved, sb
+plans again from the new tip, three times at most, then fails. It never forces,
+rewrites history, deletes the branch or touches another ref, and it does not
+change local job state. Removed replies remain in the branch history.
+
+**Cloud sessions are not archived or deleted.** The `claude` CLI has no
+documented way to do either (`claude rm` and `claude purge` act on local data
+only), so sb does not try. Archive or delete sessions by hand in the Claude app;
+their names start with `sb:`.
 
 ## Why a top-level command
 
