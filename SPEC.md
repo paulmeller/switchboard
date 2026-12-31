@@ -597,3 +597,90 @@ reaches_stop_at, and the table and plain output show burn and stop as described 
 usage, nonpositive burn, or an estimate after reset yields `n/a` where applicable.
 Pick ignores all pins, writes no state and exits 2 for invalid input or 3 when no
 account is eligible.
+
+## sb cloud (Claude Code cloud jobs)
+
+`sb cloud claude|send|session|poll|clean|setup` (syntax and user guide: docs/cloud.md).
+
+- `claude` picks a Claude account as other launches do (balanced, `[profile]` or
+  `--account`; `--stop-at` applies, `--tag` does not), requires exactly one of
+  `--prompt`/`--prompt-file` and a git repository whose GitHub `owner/name` comes
+  from `--repo` or the origin remote (which must agree). It sends the job into the
+  stored shared session (below) or, to create one, runs `claude --name
+  'sb: <owner/name>' --cloud
+  <prompt + [sb-cloud-job:<token> turn:1]>` in a pseudo-terminal, without
+  `default_args` or sb's webhook variables, waits at most 90s for the session
+  report, then tears the process group down. The folder-trust dialog is answered
+  only with `--trust`, at the canonical repository root; without `--trust` it
+  exits 1. No key is sent until 500ms after the dialog appears, as claude may
+  reset the cursor while starting. The trusting choice is the exact wording
+  `Yes, I trust this folder`, optionally numbered; a wider label never counts.
+  Enter is pressed with the cursor on it, or, when the cursor starts on `No` and
+  both choices are listed, after an arrow key towards it and a redraw (250ms
+  settle) that shows the cursor on that exact wording. A cursor-only redraw (no
+  option text on the cursor's line) counts only when the dialog listed exactly
+  two choices, the trusting one and a `No,` one. A redraw still on `No` is
+  retried 500ms later, three arrows at most; any other redraw gets no Enter. No
+  other prompt gets input.
+- One shared session is stored per repository and account (`sessions` in the
+  state file, apart from jobs; files without it load). A new job is queued into it
+  with the `send` command line, its own token and turn 1, whether or not earlier
+  jobs are unfinished. A new session is created only when none is stored, with
+  `--new-session`, or once as a fallback when `claude` exits non-zero or reports
+  `ok:false`; it then replaces the stored one (kept if creation fails). Unknown
+  delivery (timeout, interrupt, signal death or exit 128 and above, exit 0 without
+  a report, or non-zero with `ok:true`) never creates a session: exit 1, and the
+  job is recorded `running`, `turn` 0, `next_turn` 2, so a late reply matches.
+  Launches for one repository and account take turns under a file lock, released
+  before `--wait`. A queued message that the cloud session reads during a running
+  turn may get that turn's reply filed under the newer job, leaving the older one
+  `running` (untested live).
+- `session` lists stored sessions (`repo`, `account`, `session_id`,
+  `session_url`, `title`, `jobs_sent`, `created_at`, `last_used`), filtered by
+  `--repo`/`--cwd`/`--account`. `--reset` forgets those of one repository (from
+  `--repo` or the checkout; `--account` narrows), keeping jobs and never
+  archiving or deleting the cloud session, and says so.
+- A Claude session id names a job only while one job has it; `send` and `poll
+  --job` reject a shared one (exit 2).
+- `send` runs `claude -p <prompt> --cloud <session> --output-format json` on the
+  job's account (or `--account`), at most 60s. Turn numbers are never reused.
+- `poll` reads only `refs/heads/replies`, with `If-None-Match`, over REST with
+  `GH_TOKEN`/`GITHUB_TOKEN` or else `gh api`. 404 means no replies yet. Lines
+  match by job token and turn, or, unlabelled, by a hook or cloud session id that
+  only one job can own (jobs sharing a cloud session are never guessed between); records
+  stamped over 5 minutes ahead are ignored. A job is `ok` when its latest sent
+  turn has a `Stop` reply, else `running`; the highest answered turn is stored,
+  so the capped reply list cannot undo it. Reply files over 5 MiB (by tree size)
+  are skipped, reported in the poll result and noted on a job whose session
+  names the file. `--watch` is bounded by `--timeout` and backs off to
+  `--max-backoff`. A poll cut short (timeout or interrupt) before one whole round
+  exits 1 and marks unread repositories `incomplete`. No `--dry-run`.
+- `clean` prunes `replies`. A file is touched only if every line in it belongs to
+  local jobs of the repository. Every line of an unfinished job (latest turn
+  unanswered, or a send pending with unknown outcome) stays. A finished job's lines
+  can go only if all are stored locally, except its latest `Stop` reply (both the
+  newest and the latest turn's, if those differ), whatever other jobs in the file
+  have. An unlabelled `SessionStart` of a shared session can go. Kept lines are
+  unchanged and newline-terminated, so the hook can append. A file with no lines
+  left is deleted; one with nothing to drop, and all other files, are kept, and the
+  branch is never emptied. It makes one commit on the current tip through the Git data API and
+  updates the ref with `force: false`, replanning on rejection (three attempts).
+  It touches no other ref and no local state: the next poll reads the changed
+  blobs and finds no new reply. `--dry-run` only reads. Output (`repo`, `status`,
+  `dry_run`, `removed` for deleted files, `rewritten`, `kept`, `commit`, `note`)
+  gives a reason per file. Cloud sessions are never archived or deleted: there is
+  no documented CLI way, so it is done by hand in the Claude app.
+- `setup` installs and pushes the reply hook (current branch, or a temporary
+  worktree for `--branch`/`--pr`) and optionally creates a push webhook whose
+  secret is read from the environment and sent only in the request body. The
+  hook does nothing outside cloud sessions and reports no reply text for
+  sessions without a job marker. It caches the marker in a 0700 per-user
+  directory (under `XDG_RUNTIME_DIR`, else `HOME`, else `/tmp` with the uid) and
+  does nothing if that path is a symlink, foreign-owned or group/world-writable.
+- State is `cloud-jobs.json` (`SB_CLOUD_STATE`), 0600, atomic under a flock:
+  200 jobs, 50 replies each, 16 KiB per reply, 5 MiB per reply file; no prompts or
+  CLI output, except a reported session title, which is normally the session name. `sb
+  jobs` projects it without network access. Replies are untrusted text.
+- Exit codes: 0; 1 launch, delivery, GitHub or `--wait` failure; 2 invalid
+  input; 3 no eligible account. Tests use a fake `claude`, a local HTTP server
+  and local repositories only.

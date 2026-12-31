@@ -32,7 +32,7 @@ var harnessName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 // test in internal/cmd fails when a command is missing here.
 var reservedHarnessNames = []string{
 	"claude", "codex", "agy", "grok",
-	"acp", "classify", "cooldown", "council", "critic", "doctor", "exec", "feedback",
+	"acp", "classify", "cloud", "cooldown", "council", "critic", "doctor", "exec", "feedback",
 	"headless", "help", "jobs", "login", "mcp", "models", "pick", "rex", "run",
 	"schema", "status", "statusline", "tune", "usage",
 }
