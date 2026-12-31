@@ -182,23 +182,50 @@ func replyFile(session string) string {
 	return "replies/" + name[:min(len(name), 128)] + ".jsonl"
 }
 
-// noteSkipped marks the jobs of repo whose reply file is among skipped, and
-// clears the mark from the others.
+// sessionJobs returns the jobs of repo that hook or cloud session id may belong
+// to: those linked to or named after it, and all sharing a cloud session with
+// one of them.
+func sessionJobs(s *Store, repo, id string) []*Job {
+	if id == "" {
+		return nil
+	}
+	shared := map[string]bool{}
+	for _, j := range s.Jobs {
+		if strings.EqualFold(j.Repo, repo) && (j.HookSessionID == id || j.SessionID == id) {
+			shared[j.SessionID] = true
+		}
+	}
+	var out []*Job
+	for i := range s.Jobs {
+		j := &s.Jobs[i]
+		if strings.EqualFold(j.Repo, repo) && (j.HookSessionID == id || j.SessionID == id || j.SessionID != "" && shared[j.SessionID]) {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// noteSkipped marks the jobs of repo whose session's reply file is among
+// skipped, and clears the mark from the others.
 func noteSkipped(s *Store, repo string, skipped []SkippedFile, now time.Time) {
+	notes := map[*Job]string{}
+	for _, f := range skipped {
+		for _, j := range s.Jobs {
+			for _, id := range []string{j.HookSessionID, j.SessionID} {
+				if id != "" && f.Path == replyFile(id) {
+					for _, k := range sessionJobs(s, repo, id) {
+						notes[k] = f.Path
+					}
+				}
+			}
+		}
+	}
 	for i := range s.Jobs {
 		j := &s.Jobs[i]
 		if !strings.EqualFold(j.Repo, repo) {
 			continue
 		}
-		note := ""
-		for _, f := range skipped {
-			for _, id := range []string{j.HookSessionID, j.SessionID} {
-				if id != "" && f.Path == replyFile(id) {
-					note = f.Path
-				}
-			}
-		}
-		if note != j.SkippedFile {
+		if note := notes[j]; note != j.SkippedFile {
 			j.SkippedFile, j.UpdatedAt = note, now.UTC()
 			j.Refresh()
 		}
@@ -299,16 +326,11 @@ func apply(s *Store, repo string, records []hookRecord, now time.Time) int {
 		}
 	}
 	for _, r := range records {
-		if r.Token != "" || r.SessionID == "" {
+		if r.Token != "" {
 			continue
 		}
-		var match []*Job
-		for i := range s.Jobs {
-			if j := &s.Jobs[i]; mine(j) && (j.HookSessionID == r.SessionID || j.SessionID == r.SessionID) {
-				match = append(match, j)
-			}
-		}
-		if len(match) == 1 {
+		// Jobs sharing a session cannot be told apart without a token.
+		if match := sessionJobs(s, repo, r.SessionID); len(match) == 1 {
 			// An unlabelled record says nothing about which turn it answers.
 			r.Turn = 0
 			add(match[0], r)

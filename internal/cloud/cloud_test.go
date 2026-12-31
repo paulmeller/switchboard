@@ -546,3 +546,71 @@ func TestRecordProjection(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// An unlabelled reply of a session several jobs share is not guessed at, even
+// when only one of them has linked the hook session id.
+func TestApplySharedSession(t *testing.T) {
+	now := time.Now().UTC()
+	s := &Store{Jobs: []Job{
+		{ID: "a", Token: "ta", Repo: "o/r", SessionID: "session_1", HookSessionID: "hook", Turn: 1, NextTurn: 2},
+		{ID: "b", Token: "tb", Repo: "o/r", SessionID: "session_1", Turn: 1, NextTurn: 2},
+	}}
+	for _, id := range []string{"hook", "session_1"} {
+		r := stopRecord("", 1, now, "whose?")
+		r.SessionID = id
+		if apply(s, "o/r", []hookRecord{r}, now) != 0 || len(s.Jobs[0].Replies)+len(s.Jobs[1].Replies) != 0 {
+			t.Fatal(id, s.Jobs)
+		}
+	}
+}
+
+// State written before shared sessions still loads and can gain one.
+func TestLoadWithoutSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cloud-jobs.json")
+	old := `{"jobs":[{"id":"i","job_token":"t","repo":"o/r","account":"claude/work","session_id":"session_1","turn":1,"next_turn":2,"state":"running"}],"repos":{}}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(path)
+	if err != nil || s.Find("session_1") == nil {
+		t.Fatal(s, err)
+	}
+	if _, ok := s.Shared("o/r", "claude/work"); ok || len(s.ListShared("", "")) != 0 {
+		t.Fatal("unexpected session")
+	}
+	if err := Update(path, func(s *Store) error {
+		s.SetShared(SharedSession{Repo: "O/R", Account: "claude/work", SessionID: "session_1"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Load(path)
+	if _, ok := s.Shared("o/r", "claude/work"); err != nil || !ok || len(s.Jobs) != 1 {
+		t.Fatal(s, err)
+	}
+}
+
+// Launches into one shared session take turns; other accounts do not wait.
+func TestLockShared(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cloud-jobs.json")
+	unlock, err := LockShared(t.Context(), path, "o/r", "claude/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := LockShared(short, path, "O/R", "claude/work"); err == nil {
+		t.Fatal("locked twice")
+	}
+	other, err := LockShared(t.Context(), path, "o/r", "claude/personal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+	unlock()
+	again, err := LockShared(t.Context(), path, "o/r", "claude/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again()
+}

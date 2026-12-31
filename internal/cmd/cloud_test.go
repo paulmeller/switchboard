@@ -171,6 +171,10 @@ const rigClaude = `#!/bin/sh
 pwd > "$HOME/pwd"
 if [ "$1" = -p ]; then
   [ -f "$HOME/fail" ] && { echo private-failure >&2; exit 1; }
+  [ -f "$HOME/refuse" ] && { echo '{"ok":false,"error":"private-failure"}'; exit 0; }
+  [ -f "$HOME/garbled" ] && { echo private-failure; exit 0; }
+  [ -f "$HOME/hang" ] && exec sleep 5
+  [ -f "$HOME/killed" ] && kill -9 $$
   echo '{"ok":true,"session_id":"session_01","url":"https://claude.ai/code/session_01"}'
   exit 0
 fi
@@ -178,7 +182,8 @@ if [ -f "$HOME/trust" ]; then
   printf 'Quick safety check\r\n❯ 1. Yes, I trust this folder\r\n  2. No, exit\r\n'
   read answer
 fi
-printf 'Created cloud session: Fix it\r\nView: https://claude.ai/code/session_01\r\n'
+id=$(cat "$HOME/next" 2>/dev/null || echo session_01)
+printf 'Created cloud session: Fix it\r\nView: https://claude.ai/code/%s\r\n' "$id"
 `
 
 func newCloudRig(t *testing.T) *cloudRig {
@@ -294,7 +299,7 @@ func TestCloudClaude(t *testing.T) {
 	if dry["account"] != "claude/work" || dry["repo"] != "O/R" || dry["cwd"] != sub || strings.Contains(r.out.String(), "private task") || !strings.HasPrefix(dry["job_token"].(string), "sbcloud-") {
 		t.Fatal(r.out.String())
 	}
-	if command := dry["command"].([]any); command[1] != "--name" || command[2] != "sb: <first line of prompt>" {
+	if command := dry["command"].([]any); command[1] != "--name" || command[2] != "sb: O/R" || dry["session"] != "new" {
 		t.Fatal(command)
 	}
 	if r.read(calls) != "" {
@@ -323,7 +328,7 @@ func TestCloudClaude(t *testing.T) {
 	if got["session_id"] != "session_01" || got["session_url"] != "https://claude.ai/code/session_01" || got["state"] != "running" || job.Account != "claude/personal" || job.Title != "Fix it" || job.Turn != 1 || job.NextTurn != 2 || job.Repo != "o/r" {
 		t.Fatal(r.out.String())
 	}
-	want := "account=claude/personal\nleak=\n<--name>\n<sb: do it>\n<--cloud>\n<do it\n\n[sb-cloud-job:" + job.Token + " turn:1]>\n"
+	want := "account=claude/personal\nleak=\n<--name>\n<sb: o/r>\n<--cloud>\n<do it\n\n[sb-cloud-job:" + job.Token + " turn:1]>\n"
 	if r.read(calls) != want || strings.TrimSpace(r.read(filepath.Join(r.home, "pwd"))) != r.repo {
 		t.Fatalf("argv %q", r.read(calls))
 	}
@@ -334,8 +339,8 @@ func TestCloudClaude(t *testing.T) {
 	if err := os.Remove(calls); err != nil {
 		t.Fatal(err)
 	}
-	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--trust", "--prompt=-v flag\nmore")
-	if got := r.read(calls); !strings.Contains(got, "<--name>\n<sb: -v flag>\n<--cloud=-v flag\nmore\n\n[sb-cloud-job:") {
+	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--trust", "--new-session", "--prompt=-v flag\nmore")
+	if got := r.read(calls); !strings.Contains(got, "<--name>\n<sb: o/r>\n<--cloud=-v flag\nmore\n\n[sb-cloud-job:") {
 		t.Fatalf("argv %q", got)
 	}
 }

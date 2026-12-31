@@ -14,9 +14,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -34,17 +34,23 @@ type CloudCmd struct {
 		CWD     string `name:"cwd" help:"Directory inside the git repository (default: current)."`
 		Repo    string `help:"GitHub OWNER/NAME (default: from the origin remote)."`
 		CloudPrompt
-		Trust bool `help:"Answer Claude's folder-trust prompt with yes; only at the repository root."`
+		Trust      bool `help:"Answer Claude's folder-trust prompt with yes; only at the repository root."`
+		NewSession bool `name:"new-session" help:"Start a fresh cloud session instead of reusing this repository and account's one."`
 		CloudWait
-	} `cmd:"" help:"Start a Claude Code cloud session. Example: sb cloud claude --prompt 'fix the tests' --wait"`
+	} `cmd:"" help:"Start a cloud job in the repository's Claude Code cloud session. Example: sb cloud claude --prompt 'fix the tests' --wait"`
 	Send struct {
-		ID string `arg:"" help:"sb job id, job token or Claude session id."`
+		ID string `arg:"" help:"sb job id, job token, or a Claude session id that only one job has."`
 		CloudPrompt
 		CloudWait
 	} `cmd:"" help:"Send a follow-up turn to a cloud session."`
+	Session struct {
+		CWD   string `name:"cwd" help:"Only the repository of this directory."`
+		Repo  string `help:"Only this GitHub OWNER/NAME."`
+		Reset bool   `help:"Forget the stored session, so the next job starts a fresh one. It is not archived or deleted."`
+	} `cmd:"" help:"Show or forget the cloud session reused per repository and account (--account narrows)."`
 	Poll struct {
 		Repo       string        `help:"Only this GitHub OWNER/NAME."`
-		Job        string        `help:"Only this job (sb job id, job token or Claude session id)."`
+		Job        string        `help:"Only this job (sb job id, job token, or a Claude session id that only one job has)."`
 		Watch      bool          `help:"Keep polling until --timeout, or until --job's latest turn is answered."`
 		Interval   time.Duration `help:"Time between --watch polls (at least 1s)." default:"5s"`
 		MaxBackoff time.Duration `help:"Longest --watch wait while nothing changes." default:"60s"`
@@ -83,11 +89,8 @@ const (
 	cloudMaxBackoff    = time.Minute
 	cloudWebhookEnv    = "SB_CLOUD_WEBHOOK_SECRET"
 	cloudCleanTimeout  = 5 * time.Minute
-	// cloudNameMax is claude's cap on a session name, in characters.
-	cloudNameMax = 200
-	// cloudNamePlaceholder stands for the prompt's first line in dry runs.
-	cloudNamePlaceholder = "sb: <first line of prompt>"
-	cloudSessionsNote    = "Cloud sessions are not archived or deleted (the claude CLI cannot): archive them by hand in the Claude app."
+	cloudResetNote     = "The old cloud session is not archived or deleted: it is left for you to archive in the Claude app."
+	cloudSessionsNote  = "Cloud sessions are not archived or deleted (the claude CLI cannot): archive them by hand in the Claude app."
 )
 
 func (a *App) cloudPath() string {
@@ -100,6 +103,8 @@ func (a *App) cloudCommand(c CLI, sub string, accountFlag bool) int {
 		return a.cloudClaude(c, accountFlag)
 	case "send":
 		return a.cloudSend(c, accountFlag)
+	case "session":
+		return a.cloudSession(c, accountFlag)
 	case "poll":
 		return a.cloudPoll(c)
 	case "clean":
@@ -245,25 +250,51 @@ func (a *App) cloudClaude(c CLI, accountFlag bool) int {
 		d.Label = &decision.Label{Family: "claude", Account: pick.ID()}
 	}
 	spec := conf.Registry.Spec(pick)
-	args := []string{"--name", sessionName(prompt, repo), "--cloud", full}
+	name := "sb: " + repo
+	args := []string{"--name", name, "--cloud", full}
 	if strings.HasPrefix(full, "-") {
-		args = []string{"--name", args[1], "--cloud=" + full}
+		args = []string{"--name", name, "--cloud=" + full}
 	}
+	path := a.cloudPath()
 	if c.DryRun {
 		if _, err := provider.Launch(spec, args, a.Home, env, true, nil); err != nil {
 			a.logDecision(c, conf, d)
 			return a.fail(1, err.Error())
 		}
-		command := []string{"claude", "--name", cloudNamePlaceholder, "--cloud", cloud.Mark("<prompt>", token, 1)}
-		result := map[string]any{"dry_run": true, "account": pick.ID(), "reason": reason, "repo": repo, "cwd": cwd, "job_token": token, "command": command, "trust": q.Trust}
+		store, err := cloud.Load(path)
+		if err != nil {
+			a.logDecision(c, conf, d)
+			return a.fail(1, err.Error())
+		}
+		marked := cloud.Mark("<prompt>", token, 1)
+		command := []string{"claude", "--name", name, "--cloud", marked}
+		shown := "claude --name " + shellQuote(name) + " --cloud '<prompt> [sb-cloud-job:" + token + " turn:1]'"
+		result := map[string]any{"dry_run": true, "account": pick.ID(), "reason": reason, "repo": repo, "cwd": cwd, "job_token": token, "trust": q.Trust, "session": "new"}
+		if stored, ok := store.Shared(repo, pick.ID()); ok && !q.NewSession {
+			command = []string{"claude", "-p", marked, "--cloud", stored.SessionID, "--output-format", "json"}
+			shown = "claude -p '<prompt> [sb-cloud-job:" + token + " turn:1]' --cloud " + shellQuote(stored.SessionID) + " --output-format json"
+			result["session"], result["session_id"] = "reuse", stored.SessionID
+		}
+		result["command"] = command
 		if id := a.logDecision(c, conf, d); id != "" {
 			result["id"] = id
 		}
-		return a.emit(c, result, []string{pick.ID() + "\t" + repo + "\t" + token + "\tcd " + shellQuote(cwd) + " && claude --name '" + cloudNamePlaceholder + "' --cloud '<prompt> [sb-cloud-job:" + token + " turn:1]'"})
+		return a.emit(c, result, []string{pick.ID() + "\t" + repo + "\t" + token + "\tcd " + shellQuote(cwd) + " && " + shown})
 	}
-	path := a.cloudPath()
-	// An unwritable job state must be found before a session is started.
+	// An unwritable job state must be found before anything is sent.
 	if err := cloud.Update(path, func(*cloud.Store) error { return nil }); err != nil {
+		a.logDecision(c, conf, d)
+		return a.fail(1, err.Error())
+	}
+	unlock, err := cloud.LockShared(ctx, path, repo, pick.ID())
+	if err != nil {
+		a.logDecision(c, conf, d)
+		return a.fail(1, err.Error())
+	}
+	unlock = sync.OnceFunc(unlock)
+	defer unlock()
+	store, err := cloud.Load(path)
+	if err != nil {
 		a.logDecision(c, conf, d)
 		return a.fail(1, err.Error())
 	}
@@ -271,64 +302,206 @@ func (a *App) cloudClaude(c CLI, accountFlag bool) int {
 		a.diagnostic("no reply hook in this checkout, so replies will not arrive: run sb cloud setup")
 	}
 	a.diagnostic("using " + pick.ID())
-	var session cloud.Session
-	var sessionErr error
+	newJob := func(session cloud.Session, turn int) cloud.Job {
+		now := time.Now().UTC()
+		job := cloud.Job{ID: rand.Text(), Token: token, Repo: repo, Account: pick.ID(), Cwd: cwd, Title: clipTitle(session.Title), SessionID: session.ID, SessionURL: session.URL, Turn: turn, NextTurn: 2, CreatedAt: now, UpdatedAt: now}
+		job.Refresh()
+		return job
+	}
 	started := time.Now()
-	_, err = provider.Launch(spec, args, a.Home, env, false, func(tool string, args, env []string) (int, error) {
-		wait, cancel := context.WithTimeout(ctx, cmp.Or(a.cloudTimeout, cloudCreateTimeout))
-		defer cancel()
-		session, sessionErr = cloud.Start(wait, tool, args, terminalEnv(env), cwd, cloud.TrustPolicy{Allowed: q.Trust, AtRoot: cwd == root})
-		if sessionErr != nil {
-			return 1, nil
+	finish := func(failure error) {
+		elapsed, exit := time.Since(started).Milliseconds(), 0
+		if failure != nil {
+			exit = 1
+			d.Reason = "launch failed: " + failure.Error() + "; " + d.Reason
 		}
-		return 0, nil
+		d.ExitCode, d.DurationMS = &exit, &elapsed
+		a.logDecision(c, conf, d)
+	}
+	var session cloud.Session
+	reused := false
+	if stored, ok := store.Shared(repo, pick.ID()); ok && !q.NewSession {
+		a.diagnostic("sending to the stored cloud session " + stored.SessionURL)
+		session = cloud.Session{ID: stored.SessionID, URL: stored.SessionURL, Title: stored.Title}
+		outcome, err := a.deliver(ctx, spec, env, cwd, stored.SessionID, full)
+		switch outcome {
+		case deliveryConfirmed:
+			reused = true
+		case deliveryRefused:
+			a.diagnostic("the stored cloud session did not accept the message (missing, archived or unreachable); starting a new one. " + cloudResetNote)
+		case deliveryUnknown:
+			// Track the job, so that a reply still finds it. Turn 0: nothing is
+			// known to have been sent.
+			job := newJob(session, 0)
+			job.Summary = "delivery of turn 1 unconfirmed"
+			if saveErr := cloud.Update(path, func(s *cloud.Store) error { s.Add(job); return nil }); saveErr != nil {
+				err = fmt.Errorf("%w; %w", err, saveErr)
+			} else {
+				err = fmt.Errorf("%w; no new session was started. Job %s tracks it: check %s or run sb cloud poll --job %s, and only if it never arrived rerun with --new-session", err, job.ID, job.SessionURL, job.ID)
+			}
+			finish(err)
+			return a.fail(1, err.Error())
+		default:
+			finish(err)
+			return a.fail(1, err.Error())
+		}
+	}
+	if !reused {
+		var sessionErr error
+		_, err = provider.Launch(spec, args, a.Home, env, false, func(tool string, args, env []string) (int, error) {
+			wait, cancel := context.WithTimeout(ctx, cmp.Or(a.cloudTimeout, cloudCreateTimeout))
+			defer cancel()
+			session, sessionErr = cloud.Start(wait, tool, args, terminalEnv(env), cwd, cloud.TrustPolicy{Allowed: q.Trust, AtRoot: cwd == root})
+			if sessionErr != nil {
+				return 1, nil
+			}
+			return 0, nil
+		})
+		switch {
+		case err != nil:
+		case errors.Is(sessionErr, context.DeadlineExceeded):
+			err = errors.New("timed out waiting for the cloud session; run claude once in this folder with that account to finish any sign-in or setup prompt, and check claude.ai/code before retrying")
+		case errors.Is(sessionErr, context.Canceled):
+			err = errors.New("interrupted; check claude.ai/code for a session that may already exist")
+		case errors.Is(sessionErr, cloud.ErrTrustRequired), errors.Is(sessionErr, cloud.ErrTrustNotRoot):
+			err = sessionErr
+		case sessionErr != nil:
+			err = fmt.Errorf("%w; check claude.ai/code before retrying", sessionErr)
+		}
+		if err != nil {
+			finish(err)
+			return a.fail(1, err.Error())
+		}
+		// claude's report of the title can be empty or cut.
+		session.Title = cmp.Or(session.Title, name)
+	}
+	finish(nil)
+	job := newJob(session, 1)
+	err = cloud.Update(path, func(s *cloud.Store) error {
+		s.Add(job)
+		if reused {
+			s.TouchShared(repo, session.ID, job.CreatedAt, true)
+		} else {
+			s.SetShared(cloud.SharedSession{Repo: repo, Account: job.Account, SessionID: session.ID, SessionURL: session.URL, Title: job.Title, JobsSent: 1, CreatedAt: job.CreatedAt, LastUsed: job.CreatedAt})
+		}
+		return nil
 	})
-	elapsed, exit := time.Since(started).Milliseconds(), 0
-	switch {
-	case err != nil:
-	case errors.Is(sessionErr, context.DeadlineExceeded):
-		err = errors.New("timed out waiting for the cloud session; run claude once in this folder with that account to finish any sign-in or setup prompt, and check claude.ai/code before retrying")
-	case errors.Is(sessionErr, context.Canceled):
-		err = errors.New("interrupted; check claude.ai/code for a session that may already exist")
-	case errors.Is(sessionErr, cloud.ErrTrustRequired), errors.Is(sessionErr, cloud.ErrTrustNotRoot):
-		err = sessionErr
-	case sessionErr != nil:
-		err = fmt.Errorf("%w; check claude.ai/code before retrying", sessionErr)
-	}
 	if err != nil {
-		exit = 1
-		d.Reason = "launch failed: " + err.Error() + "; " + d.Reason
+		return a.fail(1, err.Error()+"; the message was sent to: "+session.URL)
 	}
-	d.ExitCode, d.DurationMS = &exit, &elapsed
-	a.logDecision(c, conf, d)
-	if err != nil {
-		return a.fail(1, err.Error())
-	}
-	now := time.Now().UTC()
-	job := cloud.Job{ID: rand.Text(), Token: token, Repo: repo, Account: pick.ID(), Cwd: cwd, Title: clipTitle(session.Title), SessionID: session.ID, SessionURL: session.URL, Turn: 1, NextTurn: 2, CreatedAt: now, UpdatedAt: now}
-	job.Refresh()
-	if err := cloud.Update(path, func(s *cloud.Store) error { s.Add(job); return nil }); err != nil {
-		return a.fail(1, err.Error()+"; the session was created: "+session.URL)
-	}
+	// --wait must not hold up the next job.
+	unlock()
 	return a.cloudFinish(ctx, c, gh, job, 1, q.CloudWait)
 }
 
-var jobMarker = regexp.MustCompile(`\[?sb-cloud-job:[^\]\s]*( turn:[0-9]+)?\]?|sbcloud-[0-9a-f]{16}`)
+type delivery int
 
-// sessionName titles the cloud session after the prompt's first non-empty line,
-// without control characters or job markers; the repository name if none is left.
-func sessionName(prompt, repo string) string {
-	name := ""
-	for _, line := range strings.FieldsFunc(prompt, func(r rune) bool { return r == '\n' || r == '\r' }) {
-		if name = strings.TrimSpace(terminalSafe(jobMarker.ReplaceAllString(line, ""))); name != "" {
-			break
+const (
+	// deliveryConfirmed: claude reported ok.
+	deliveryConfirmed delivery = iota
+	// deliveryRefused: claude exited non-zero or reported ok:false.
+	deliveryRefused
+	// deliveryUnknown: the message may or may not have arrived.
+	deliveryUnknown
+	// deliveryNotStarted: claude did not run, so a new session would fail too.
+	deliveryNotStarted
+)
+
+// deliver queues prompt into a cloud session with claude -p. Its output is read
+// only for the delivery report and is never forwarded.
+func (a *App) deliver(ctx context.Context, spec provider.Spec, env []string, dir, session, prompt string) (delivery, error) {
+	bounded, cancel := context.WithTimeout(ctx, cmp.Or(a.cloudTimeout, cloudSendTimeout))
+	defer cancel()
+	var out bytes.Buffer
+	code, err := provider.Launch(spec, followUpArgs(prompt, session), a.Home, env, false, provider.RunACP(bounded, dir, nil, &limitedWriter{&out, 64 << 10}, io.Discard))
+	ok := deliveryReport(out.Bytes())
+	switch {
+	case err != nil:
+		return deliveryNotStarted, err
+	case code == 0 && ok != nil && *ok:
+		return deliveryConfirmed, nil
+	case bounded.Err() != nil:
+		return deliveryUnknown, errors.New("timed out or interrupted; the message may still have been delivered (check the session before resending)")
+	}
+	unconfirmed := errors.New("claude did not confirm delivery; check the session before resending")
+	switch {
+	// A killed claude, or one contradicting its exit status, proves nothing.
+	case code >= 128 || code < 0 || code != 0 && ok != nil && *ok:
+		return deliveryUnknown, unconfirmed
+	case code != 0 || ok != nil && !*ok:
+		return deliveryRefused, unconfirmed
+	}
+	return deliveryUnknown, unconfirmed
+}
+
+// followUpArgs keeps a prompt starting with a dash from being read as a flag.
+func followUpArgs(prompt, session string) []string {
+	if strings.HasPrefix(prompt, "-") {
+		return []string{"-p", "--cloud", session, "--output-format", "json", "--", prompt}
+	}
+	return []string{"-p", prompt, "--cloud", session, "--output-format", "json"}
+}
+
+func (a *App) cloudSession(c CLI, accountFlag bool) int {
+	q := c.Cloud.Session
+	if q.Repo != "" && !cloud.ValidRepo(q.Repo) {
+		return a.fail(2, "--repo must be owner/name")
+	}
+	conf, err := a.loadConfig(c)
+	if err != nil {
+		return a.fail(2, err.Error())
+	}
+	account, err := cloudPin(c, conf.Registry, "", accountFlag)
+	if err != nil {
+		return a.fail(2, err.Error())
+	}
+	repo := q.Repo
+	// A reset is always scoped to a repository.
+	if q.CWD != "" || q.Reset && repo == "" {
+		cwd, err := cloudCwd(q.CWD)
+		if err != nil {
+			return a.fail(2, err.Error())
+		}
+		if repo, err = (cloud.Git{Dir: cwd, Env: a.cloudEnv(conf.Webhook, "")}).Repo(context.Background(), q.Repo); err != nil {
+			return a.fail(2, err.Error())
 		}
 	}
-	if name == "" {
-		_, name, _ = strings.Cut(repo, "/")
+	path := a.cloudPath()
+	store, err := cloud.Load(path)
+	if err != nil {
+		return a.fail(1, err.Error())
 	}
-	r := []rune("sb: " + name)
-	return strings.TrimSpace(string(r[:min(len(r), cloudNameMax)]))
+	sessions := store.ListShared(repo, account)
+	if q.Reset && !c.DryRun && len(sessions) > 0 {
+		err = cloud.Update(path, func(s *cloud.Store) error {
+			sessions = s.ForgetShared(repo, account)
+			return nil
+		})
+		if err != nil {
+			return a.fail(1, err.Error())
+		}
+	}
+	verb := ""
+	switch {
+	case q.Reset && c.DryRun:
+		verb = "would_forget\t"
+	case q.Reset:
+		verb = "forgot\t"
+	}
+	lines := []string{}
+	for _, s := range sessions {
+		lines = append(lines, fmt.Sprintf("%s%s\t%s\t%s\t%s\tjobs %d\tlast used %s", verb, s.Repo, s.Account, terminalSafe(s.SessionID), terminalSafe(s.SessionURL), s.JobsSent, s.LastUsed.UTC().Format(time.RFC3339)))
+	}
+	if len(sessions) == 0 {
+		lines = append(lines, "no stored cloud session")
+	}
+	if !q.Reset {
+		return a.emit(c, map[string]any{"sessions": sessions}, lines)
+	}
+	if len(sessions) > 0 {
+		lines = append(lines, cloudResetNote)
+	}
+	return a.emit(c, map[string]any{"dry_run": c.DryRun, "forgotten": sessions, "note": cloudResetNote}, lines)
 }
 
 // terminalEnv gives claude a usable terminal type inside the pseudo-terminal.
@@ -420,9 +593,9 @@ func (a *App) cloudSend(c CLI, accountFlag bool) int {
 	if err != nil {
 		return a.fail(1, err.Error())
 	}
-	found := store.Find(q.ID)
-	if found == nil {
-		return a.fail(2, "unknown cloud job; see sb jobs")
+	found, err := store.Lookup(q.ID)
+	if err != nil {
+		return a.fail(2, err.Error())
 	}
 	job := *found
 	pin, err := cloudPin(c, conf.Registry, "", accountFlag)
@@ -456,11 +629,7 @@ func (a *App) cloudSend(c CLI, accountFlag bool) int {
 		return a.fail(3, msg)
 	}
 	spec := conf.Registry.Spec(pick)
-	// A prompt starting with a dash must not be read as a flag.
-	args := []string{"-p", full, "--cloud", job.SessionID, "--output-format", "json"}
-	if strings.HasPrefix(full, "-") {
-		args = []string{"-p", "--cloud", job.SessionID, "--output-format", "json", "--", full}
-	}
+	args := followUpArgs(full, job.SessionID)
 	if c.DryRun {
 		if _, err := provider.Launch(spec, args, a.Home, env, true, nil); err != nil {
 			a.logDecision(c, conf, d)
@@ -491,19 +660,9 @@ func (a *App) cloudSend(c CLI, accountFlag bool) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	bounded, cancel := context.WithTimeout(ctx, cmp.Or(a.cloudTimeout, cloudSendTimeout))
-	defer cancel()
-	var out bytes.Buffer
 	started := time.Now()
-	code, err := provider.Launch(spec, args, a.Home, env, false, provider.RunACP(bounded, dir, nil, &limitedWriter{&out, 64 << 10}, io.Discard))
+	_, err = a.deliver(ctx, spec, env, dir, job.SessionID, full)
 	elapsed := time.Since(started).Milliseconds()
-	switch {
-	case err != nil:
-	case bounded.Err() != nil:
-		err = errors.New("timed out or interrupted; the message may still have been delivered (check the session before resending)")
-	case code != 0 || !delivered(out.Bytes()):
-		err = errors.New("claude did not confirm delivery; check the session before resending")
-	}
 	exit := 0
 	if err != nil {
 		exit = 1
@@ -521,6 +680,7 @@ func (a *App) cloudSend(c CLI, accountFlag bool) int {
 		}
 		j.Turn, j.UpdatedAt = max(j.Turn, turn), time.Now().UTC()
 		j.Refresh()
+		s.TouchShared(j.Repo, j.SessionID, j.UpdatedAt, false)
 		job = *j
 		return nil
 	})
@@ -530,16 +690,14 @@ func (a *App) cloudSend(c CLI, accountFlag bool) int {
 	return a.cloudFinish(ctx, c, gh, job, turn, q.CloudWait)
 }
 
-// delivered reads claude's {ok, session_id, url} report.
-func delivered(out []byte) bool {
+// deliveryReport reads claude's {ok, session_id, url} report; nil without one.
+func deliveryReport(out []byte) *bool {
 	var report struct {
-		OK        bool   `json:"ok"`
-		SessionID string `json:"session_id"`
-		URL       string `json:"url"`
+		OK *bool `json:"ok"`
 	}
 	lines := bytes.Split(bytes.TrimSpace(out), []byte("\n"))
 	if json.Unmarshal(bytes.TrimSpace(out), &report) != nil && json.Unmarshal(lines[len(lines)-1], &report) != nil {
-		return false
+		return nil
 	}
 	return report.OK
 }
@@ -642,9 +800,9 @@ func (a *App) cloudPoll(c CLI) int {
 	}
 	switch {
 	case q.Job != "":
-		found := store.Find(q.Job)
-		if found == nil {
-			return a.fail(2, "unknown cloud job; see sb jobs")
+		found, err := store.Lookup(q.Job)
+		if err != nil {
+			return a.fail(2, err.Error())
 		}
 		if q.Repo != "" && !strings.EqualFold(q.Repo, found.Repo) {
 			return a.fail(2, "--repo does not match the job")
@@ -883,14 +1041,17 @@ func cloudContract() map[string]any {
 	job := []string{"id", "job_token", "repo", "account", "cwd", "title", "session_id", "session_url", "hook_session_id", "turn", "next_turn", "state", "summary", "created_at", "updated_at", "replies", "replied_turn", "skipped_file"}
 	return map[string]any{
 		"usage": []string{
-			"sb cloud claude [profile] [--cwd DIR] [--repo OWNER/NAME] (--prompt TEXT | --prompt-file FILE|-) [--trust] [--wait] [--timeout 5m] [--poll-interval 5s]",
+			"sb cloud claude [profile] [--cwd DIR] [--repo OWNER/NAME] (--prompt TEXT | --prompt-file FILE|-) [--trust] [--new-session] [--wait] [--timeout 5m] [--poll-interval 5s]",
 			"sb cloud send <id> (--prompt TEXT | --prompt-file FILE|-) [--wait] [--timeout 5m] [--poll-interval 5s]",
+			"sb cloud session [--repo OWNER/NAME] [--account ACCOUNT] [--cwd DIR] [--reset] [--dry-run]",
 			"sb cloud poll [--repo OWNER/NAME] [--job ID] [--watch] [--interval 5s] [--max-backoff 60s] [--timeout 5m]",
 			"sb cloud clean [--repo OWNER/NAME] [--cwd DIR] [--dry-run]",
 			"sb cloud setup [--cwd DIR] [--repo OWNER/NAME] [--pr] [--branch NAME] [--webhook-url URL] [--webhook-secret-env VAR]",
 		},
 		"job":          job,
-		"session_name": "sb cloud claude passes --name 'sb: <first non-empty prompt line>' (at most 200 characters)",
+		"session_name": "sb cloud claude passes --name 'sb: <owner/name>' when it creates a session",
+		"reuse":        "one cloud session per repository and account; a new job is queued into it with claude -p --cloud, falling back once to a new session on a clear failure (non-zero exit or ok:false), never when delivery is unknown",
+		"session":      map[string]any{"fields": []string{"sessions"}, "session_fields": []string{"repo", "account", "session_id", "session_url", "title", "jobs_sent", "created_at", "last_used"}, "reset_fields": []string{"dry_run", "forgotten", "note"}},
 		"clean":        map[string]any{"fields": []string{"repo", "status", "dry_run", "removed", "rewritten", "kept", "commit", "note"}, "file_fields": []string{"path", "reason"}, "status": []string{"removed", "would_remove", "nothing_to_remove", "no_branch"}, "sessions": cloudSessionsNote},
 		"states":       []string{"running", "ok"},
 		"reply":        []string{"turn", "hook_event_name", "timestamp", "message"},

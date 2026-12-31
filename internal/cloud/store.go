@@ -22,7 +22,7 @@ const (
 	maxReplyBytes = 16 << 10
 )
 
-// Job is one cloud session started by sb.
+// Job is one task sb sent to a cloud session. Several jobs can share one.
 type Job struct {
 	ID         string `json:"id"`
 	Token      string `json:"job_token"`
@@ -88,19 +88,46 @@ type RepoCache struct {
 type Store struct {
 	Jobs  []Job                `json:"jobs"`
 	Repos map[string]RepoCache `json:"repos,omitempty"`
+	// Sessions holds the shared session of each repository and account.
+	Sessions map[string]SharedSession `json:"sessions,omitempty"`
 }
 
-// Find returns the job with that sb id, job token or Claude session id.
-func (s *Store) Find(key string) *Job {
+// ErrUnknownJob means no job has the id, token or session id.
+var ErrUnknownJob = errors.New("unknown cloud job; see sb jobs")
+
+// Lookup returns the job with that sb id, job token or Claude session id. A
+// session id that several jobs share is refused.
+func (s *Store) Lookup(key string) (*Job, error) {
 	if key == "" {
-		return nil
+		return nil, ErrUnknownJob
 	}
+	var shared []*Job
 	for i := range s.Jobs {
-		if j := &s.Jobs[i]; j.ID == key || j.Token == key || j.SessionID == key {
-			return j
+		j := &s.Jobs[i]
+		if j.ID == key || j.Token == key {
+			return j, nil
+		}
+		if j.SessionID == key {
+			shared = append(shared, j)
 		}
 	}
-	return nil
+	switch len(shared) {
+	case 0:
+		return nil, ErrUnknownJob
+	case 1:
+		return shared[0], nil
+	}
+	ids := make([]string, len(shared))
+	for i, j := range shared {
+		ids[i] = j.ID
+	}
+	return nil, fmt.Errorf("ambiguous session id: it is shared by jobs %s; pass an sb job id or job token", strings.Join(ids, ", "))
+}
+
+// Find is Lookup without the reason for a miss.
+func (s *Store) Find(key string) *Job {
+	j, _ := s.Lookup(key)
+	return j
 }
 
 // Add records a new job. The repository is read again in full on the next poll,

@@ -316,19 +316,3 @@ func TestCloudCleanRefusals(t *testing.T) {
 		t.Fatal(r.out.String())
 	}
 }
-
-func TestSessionName(t *testing.T) {
-	for prompt, want := range map[string]string{
-		"fix it":                   "sb: fix it",
-		"\n  \r\n\t fix it \nmore": "sb: fix it",
-		"-x\x1b[1m":                "sb: -x [1m",
-		"a [sb-cloud-job:sbcloud-0123456789abcdef turn:1] b": "sb: a  b",
-		"sbcloud-0123456789abcdef":                           "sb: r",
-		"\x07":                                               "sb: r",
-		strings.Repeat("é", 300):                             "sb: " + strings.Repeat("é", 196),
-	} {
-		if got := sessionName(prompt, "o/r"); got != want {
-			t.Errorf("%q: %q, want %q", prompt, got, want)
-		}
-	}
-}

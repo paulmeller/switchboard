@@ -37,7 +37,7 @@ type CleanResult struct {
 	// covers deleted files and lines dropped from rewritten ones.
 	Status string `json:"status"`
 	DryRun bool   `json:"dry_run"`
-	// Removed lists deleted files; Rewritten those cut to their latest reply.
+	// Removed lists deleted files; Rewritten those cut to the lines still needed.
 	Removed   []CleanFile `json:"removed"`
 	Rewritten []CleanFile `json:"rewritten"`
 	Kept      []CleanFile `json:"kept"`
@@ -253,10 +253,12 @@ type verdict struct {
 }
 
 // judge says what can happen to a reply file. Nothing can unless every line in
-// it belongs to a finished local job of repo and is stored in that job. It is
-// then deleted when it holds nothing of a latest reply, and otherwise cut to the
-// latest reply of each job. Dropped lines are not needed to link a hook session:
-// poll saved that link in the job when it stored them.
+// it belongs to local jobs of repo. Lines of unfinished jobs are kept. Lines of
+// finished jobs can be dropped if stored in their job, except each job's latest
+// reply. An unlabelled SessionStart of a shared session belongs to no one job
+// and carries no reply, so it can go. A file left with no lines is deleted.
+// Dropped lines are not needed to link a hook session: poll saved that link in
+// the job when it stored them.
 func judge(s *Store, repo string, data []byte) verdict {
 	keep := func(reason string) verdict { return verdict{action: keepFile, reason: reason} }
 	var records []hookRecord
@@ -274,16 +276,24 @@ func judge(s *Store, repo string, data []byte) verdict {
 	if len(records) == 0 {
 		return keep("holds no reply records")
 	}
+	// A nil owner marks a line that no job needs.
 	owners := make([]*Job, len(records))
 	for i, r := range records {
 		var match []*Job
-		for k := range s.Jobs {
-			j := &s.Jobs[k]
-			if !strings.EqualFold(j.Repo, repo) {
-				continue
+		if r.Token == "" {
+			match = sessionJobs(s, repo, r.SessionID)
+			if len(match) > 1 {
+				holders := slices.DeleteFunc(slices.Clone(match), func(j *Job) bool { return !stored(j, r) })
+				if len(holders) == 0 && r.Event == "SessionStart" {
+					continue
+				}
+				match = holders
 			}
-			if r.Token != "" && j.Token == r.Token || r.Token == "" && r.SessionID != "" && (j.HookSessionID == r.SessionID || j.SessionID == r.SessionID) {
-				match = append(match, j)
+		} else {
+			for k := range s.Jobs {
+				if j := &s.Jobs[k]; strings.EqualFold(j.Repo, repo) && j.Token == r.Token {
+					match = append(match, j)
+				}
 			}
 		}
 		if len(match) != 1 {
@@ -291,22 +301,18 @@ func judge(s *Store, repo string, data []byte) verdict {
 		}
 		owners[i] = match[0]
 	}
-	// Every owner is checked before any reply, so the reason names the job state.
-	for _, j := range owners {
-		// A turn reserved by a send of unknown outcome may still be answered.
-		if j.State != "ok" || !j.Replied(j.Turn) || j.NextTurn > j.Turn+1 {
-			return keep("job " + j.ID + " is not finished")
-		}
-	}
+	// A turn reserved by a send of unknown outcome may still be answered.
+	finished := func(j *Job) bool { return j.State == "ok" && j.Replied(j.Turn) && j.NextTurn <= j.Turn+1 }
 	for i, r := range records {
-		if !stored(owners[i], r) {
-			return keep("holds replies not stored locally (job " + owners[i].ID + "); run sb cloud poll")
+		if j := owners[i]; j != nil && finished(j) && !stored(j, r) {
+			return keep("holds replies not stored locally (job " + j.ID + "); run sb cloud poll")
 		}
 	}
-	// Per job, the newest of its latest replies here, and the newest of those
-	// answering its latest turn: they differ only if replies arrived out of order.
+	// Per finished job, the newest of its latest replies here, and the newest of
+	// those answering its latest turn: they differ only if replies arrived out
+	// of order.
 	newest, answer := map[*Job]int{}, map[*Job]int{}
-	var ids []string
+	var ids, unfinished []string
 	latest := func(m map[*Job]int, i int) {
 		if k, ok := m[owners[i]]; !ok || !before(records[i].Timestamp, records[k].Timestamp) {
 			m[owners[i]] = i
@@ -314,19 +320,21 @@ func judge(s *Store, repo string, data []byte) verdict {
 	}
 	for i, r := range records {
 		j := owners[i]
-		if !latestReply(j, r) {
-			continue
+		switch {
+		case j == nil:
+		case !finished(j):
+			if !slices.Contains(unfinished, j.ID) {
+				unfinished = append(unfinished, j.ID)
+			}
+		case latestReply(j, r):
+			if _, ok := newest[j]; !ok {
+				ids = append(ids, j.ID)
+			}
+			latest(newest, i)
+			if r.Token != "" && r.Turn >= j.Turn {
+				latest(answer, i)
+			}
 		}
-		if _, ok := newest[j]; !ok {
-			ids = append(ids, j.ID)
-		}
-		latest(newest, i)
-		if r.Token != "" && r.Turn >= j.Turn {
-			latest(answer, i)
-		}
-	}
-	if len(newest) == 0 {
-		return verdict{action: deleteFile, reason: "superseded: all its replies are stored locally, and newer ones are elsewhere"}
 	}
 	var out bytes.Buffer
 	dropped := 0
@@ -334,18 +342,29 @@ func judge(s *Store, repo string, data []byte) verdict {
 		j := owners[i]
 		n, isNewest := newest[j]
 		a, isAnswer := answer[j]
-		if isNewest && n == i || isAnswer && a == i {
+		if j != nil && (!finished(j) || isNewest && n == i || isAnswer && a == i) {
 			out.Write(line)
 			out.WriteByte('\n') // the hook appends the next turn here
 		} else {
 			dropped++
 		}
 	}
-	owned := "job " + strings.Join(ids, ", ")
-	if dropped == 0 {
-		return keep("holds only the latest reply of " + owned)
+	switch {
+	case out.Len() == 0:
+		return verdict{action: deleteFile, reason: "superseded: all its replies are stored locally, and newer ones are elsewhere"}
+	case dropped == 0 && len(unfinished) > 0:
+		return keep("job " + strings.Join(unfinished, ", ") + " is not finished")
+	case dropped == 0:
+		return keep("holds only the latest reply of job " + strings.Join(ids, ", "))
 	}
-	return verdict{action: rewriteFile, content: out.String(), reason: fmt.Sprintf("drops %d older lines stored locally, keeps the latest reply of %s", dropped, owned)}
+	var kept []string
+	if len(ids) > 0 {
+		kept = append(kept, "the latest reply of job "+strings.Join(ids, ", "))
+	}
+	if len(unfinished) > 0 {
+		kept = append(kept, "all lines of unfinished job "+strings.Join(unfinished, ", "))
+	}
+	return verdict{action: rewriteFile, content: out.String(), reason: fmt.Sprintf("drops %d older lines, keeps %s", dropped, strings.Join(kept, " and "))}
 }
 
 // latestReply reports whether r answers the job's latest turn or is as new as

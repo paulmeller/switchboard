@@ -12,11 +12,11 @@ the account you choose; sb is not a proxy and stores no credentials.
 # 1. Once per repository: install the reply hook (commits and pushes it).
 sb cloud setup --cwd ~/code/app --pr
 
-# 2. Start a session. Without a profile, the Claude account is balanced.
+# 2. Start a job. Without a profile, the Claude account is balanced.
 sb cloud claude --cwd ~/code/app --prompt 'fix the flaky test' --wait
 sb cloud claude work --cwd ~/code/app --prompt-file task.md
 
-# 3. Send another turn, then collect replies.
+# 3. Send another turn of that job, then collect replies.
 sb cloud send <id> --prompt 'also add a regression test' --wait
 sb cloud poll --job <id> --watch --timeout 30m
 
@@ -28,44 +28,88 @@ sb cloud clean --cwd ~/code/app --dry-run
 sb cloud clean --cwd ~/code/app
 ```
 
-`<id>` is the sb job id, the job token (`sbcloud-…`) or the Claude session id.
+`<id>` is the sb job id or the job token (`sbcloud-…`). A Claude session id
+works only while one job has it; when several share the session, sb rejects it as
+ambiguous and lists them.
 The cloud session works from the repository on GitHub, so push what it needs,
 including the hook (merge the pull request from `--pr`), before starting it.
 
-`--dry-run` on `claude`, `send`, `clean` and `setup` shows the account, repository,
+`--dry-run` on `claude`, `send`, `session --reset`, `clean` and `setup` shows the account, repository,
 command and planned changes without launching or writing job state.
 
-## Session names
+## One session per repository and account
 
-`sb cloud claude` passes `--name 'sb: <job name>'`, so sessions sb started are
-easy to pick out in the Claude app. The job name is the first non-empty line of
-the prompt, without control characters or job markers, or the repository name if
-nothing is left; the whole name is at most 200 characters. That line is therefore
-visible as the session title, and is saved in `cloud-jobs.json` if `claude`
-reports it back. `--dry-run` shows a placeholder instead of the line.
-Follow-ups do not rename the session.
+`sb cloud claude` keeps one long-running cloud session for each repository and
+account, named `sb: OWNER/NAME`. The first job creates it (`claude --name …
+--cloud`); later jobs are sent into it as follow-ups (`claude -p … --cloud
+<session-id>`). Each job still has its own id, token and turn numbers, so replies
+are matched and polled per job. Another account gets its own session, so with
+balancing you may have one per account. Follow-ups do not rename a session.
+
+**Busy session.** A new job sent while an earlier one is unfinished is queued into
+the same session; `claude` queues the message and exits, and sb does not start a
+second session. Replies are labelled with the last job marker the reply hook saw.
+If Claude reads a queued message before finishing the current turn, that one
+reply may be filed under the newer job, marking it `ok` early and leaving the
+older job `running`. This has not been tested against a live session. Read the
+session if a reply looks wrong or a job seems stuck.
+
+A new session is started only when:
+
+- none is stored for the repository and account;
+- you pass `--new-session`;
+- the stored one clearly did not take the message: `claude` exited non-zero or
+  reported `ok: false` (missing, archived or unreachable). sb tries one new
+  session and stores it instead. If that fails too, the old one stays stored.
+
+When delivery is **unknown** (timeout, interrupt, `claude` killed, or no report
+after a successful exit), sb does not start a second session, because the message
+may be there already. It exits 1 and records the job, `running` with `turn` 0, so
+a reply that does arrive still finds it. Check the session or
+`sb cloud poll --job <id>`, and only rerun with `--new-session` if it never
+arrived.
+
+```sh
+sb cloud session                       # all stored sessions
+sb cloud session --repo acme/app --json
+sb cloud session --reset               # this checkout's repository, all accounts
+sb cloud session --reset --repo acme/app --account claude/work
+```
+
+`sb cloud session` shows the repository, account, session id, URL, jobs sent and
+last use. `--reset` only forgets the stored id, so the next job starts fresh. Jobs
+are kept, and the old session is neither archived nor deleted: archive it in the
+Claude app. `--reset --dry-run` shows what would be forgotten.
+
+**The trade-off.** A shared session's history and context keep growing, later jobs
+see earlier ones, and it works from the clone it already has (ask it to pull if it
+needs newer commits). Use `--new-session` for one job, or
+`sb cloud session --reset`, when it gets long or muddled, and after installing or
+updating the reply hook.
 
 ## Cleaning up
 
 `sb cloud clean [--repo OWNER/NAME] [--cwd DIR] [--dry-run] [--json]` removes old
 replies from the `replies` branch. `--repo` alone needs no checkout.
 
-A file is touched only if both of these hold:
+A file is touched only if every line in it is a reply of a local job of that
+repository. A shared session's file holds several jobs' replies, and each is
+judged by its own job:
 
-- every line in it is a reply of a finished local job of that repository (latest
-  sent turn answered, and no send with an unknown outcome pending);
-- every such reply is stored in the local job record (run `sb cloud poll` first).
+- **Unfinished job** (latest sent turn unanswered, or a send with an unknown
+  outcome pending): all its lines stay.
+- **Finished job:** its latest `Stop` reply stays (if a late reply to an older
+  turn is newer than the latest turn's, both stay), even when another job in the
+  file has newer replies. Its older replies and `SessionStart` lines go. All of
+  its replies must be stored in the local job record first (run `sb cloud poll`),
+  else the file is left alone.
+- An unlabelled `SessionStart` of a shared session carries no reply and can go.
 
-Then:
+The file is then **rewritten** if lines were dropped and some remain, **deleted**
+if none remain, and otherwise **kept**. The job already records which hook session
+is its own, so polling does not need dropped lines.
 
-- **Deleted:** the file holds nothing of any job's latest turn or latest reply.
-- **Rewritten:** it holds a latest reply and older lines. The latest `Stop` reply
-  of each job stays (if a late reply to an older turn is newer than the latest
-  turn's, both stay); older replies and `SessionStart` lines go. The job already
-  records which hook session is its own, so polling does not need them.
-- **Kept:** it holds only latest replies, so there is nothing to drop.
-
-Everything else is kept too: files of unfinished jobs, files from other machines
+Everything else is kept too: files from other machines
 or unknown sessions, mixed or unrecognised content, files over the size limit,
 and anything that is not `replies/*.jsonl`. The branch is never left empty.
 
@@ -150,6 +194,9 @@ counts only when the dialog listed exactly those two choices. Otherwise sb sends
 no Enter and gives up after the timeout.
 
 Without `--trust`, sb stops `claude` and exits 1. Review the repository first.
+
+A job sent into a stored session uses `claude -p`, which shows no trust dialog (as
+`sb cloud send` does). Run `sb cloud claude` only on checkouts you trust.
 Any other prompt (sign-in, onboarding) gets no input: sb gives up after 90
 seconds. Run `claude` in that folder once with the same account to finish it.
 
@@ -186,7 +233,8 @@ not send.
 - Configured `default_args` are not passed to cloud launches.
 - There is no cancel, and no failed or needs-input state: a session that stops
   without replying stays `running`. Open its session URL.
-- A follow-up typed in the web app is filed under the last turn sb sent.
+- A follow-up typed in the web app is filed under the last turn sb sent, in a
+  shared session possibly under another job's.
 - If `send` times out, the message may have arrived. Check before resending.
 - A reply file is read up to 5 MiB and a reply is kept up to 16 KiB; sb keeps
   50 replies per job and 200 jobs, in `cloud-jobs.json` under `$XDG_STATE_HOME/switchboard` (mode 0600, or set

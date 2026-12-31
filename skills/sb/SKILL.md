@@ -42,6 +42,8 @@ sb acp
 sb cloud setup --cwd /path/to/repo --pr
 # Start one (spends quota), send a follow-up, collect replies, list states.
 sb cloud claude --cwd /path/to/repo --prompt 'fix the flaky test' --json
+# Jobs share one session per repo and account; --new-session starts a fresh one.
+sb cloud session --json
 sb cloud send <id> --prompt 'also add a test' --wait
 sb cloud poll --job <id> --watch
 sb jobs --json
