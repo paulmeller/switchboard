@@ -170,6 +170,78 @@ dd bs=1 count=1 of=typed 2>/dev/null`
 	})
 }
 
+// Only the exact wording is the trusting choice, and after an arrow key Enter
+// needs the cursor seen on it, or a cursor-only redraw between two choices.
+func TestStartTrustExactChoice(t *testing.T) {
+	allowed := TrustPolicy{Allowed: true, AtRoot: true}
+	const (
+		cursorOnly = `printf '\033[4A\r  \033[1B\r  ❯\033[3B\r'`
+		footer     = `\r\n\r\n  enter to confirm · esc to cancel\r\n`
+	)
+	show := func(options string) string {
+		return "stty raw -echo\nprintf '  Trust this folder?\\r\\n\\r\\n" + options + footer + "'\n"
+	}
+	// run reports what was typed after the dialog: the arrow, then the answer.
+	run := func(t *testing.T, options, redraw string) (string, string) {
+		t.Helper()
+		body := show(options) + `dd bs=1 count=3 of=arrow 2>/dev/null
+` + redraw + `
+dd bs=1 count=1 of=answered 2>/dev/null`
+		_, dir, err := start(t, body, allowed, time.Second)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		arrow, _ := os.ReadFile(filepath.Join(dir, "arrow"))
+		answered, _ := os.ReadFile(filepath.Join(dir, "answered"))
+		return string(arrow), string(answered)
+	}
+	for name, label := range map[string]string{
+		"wider folders": "Yes, I trust this folder and parent directories",
+		"wider grant":   "Trust this folder and bypass permissions",
+		"old wording":   "Trust this folder",
+	} {
+		t.Run(name+" highlighted", func(t *testing.T) {
+			body := show("  ❯ "+label+`\r\n    No, exit`) + "dd bs=1 count=1 of=typed 2>/dev/null"
+			_, dir, err := start(t, body, allowed, time.Second)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, "typed")); len(b) != 0 {
+				t.Fatalf("typed %q", b)
+			}
+		})
+		// No arrow either: the exact choice is not on screen.
+		t.Run(name+" second", func(t *testing.T) {
+			body := show(`  ❯ No, exit\r\n    `+label) + "dd bs=1 count=1 of=typed 2>/dev/null"
+			_, dir, err := start(t, body, allowed, time.Second)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, "typed")); len(b) != 0 {
+				t.Fatalf("typed %q", b)
+			}
+		})
+	}
+	const (
+		three      = `  ❯ No, exit\r\n    Trust this folder and bypass permissions\r\n    Yes, I trust this folder`
+		threeAfter = `  ❯ No, exit\r\n    Yes, I trust this folder\r\n\r\n    Open in safe mode`
+		threeAbove = `    Yes, for every folder\r\n\r\n  ❯ No, exit\r\n    Yes, I trust this folder`
+	)
+	for name, tc := range map[string]struct{ options, redraw string }{
+		"onto a third option": {three, `printf '\033[2A\r    No, exit\r\n  ❯ Trust this folder and bypass permissions\r\n'`},
+		"onto unknown text":   {`  ❯ No, exit\r\n    Yes, I trust this folder`, `printf '\033[1A\r  ❯ Something else\r\n'`},
+		"cursor only, three":  {three, cursorOnly},
+		"cursor only, later":  {threeAfter, cursorOnly},
+		"cursor only, above":  {threeAbove, cursorOnly},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if arrow, answered := run(t, tc.options, tc.redraw); arrow != "\x1b[B" || answered != "" {
+				t.Fatalf("arrow %q answered %q", arrow, answered)
+			}
+		})
+	}
+}
+
 // Claude Code 2.1.357 puts the cursor back on the refusing choice when its
 // startup finishes, undoing an arrow sent too early.
 func TestStartTrustCursorReset(t *testing.T) {

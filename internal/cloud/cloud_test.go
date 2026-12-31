@@ -2,11 +2,19 @@ package cloud
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,18 +76,20 @@ func TestApplyMatching(t *testing.T) {
 		rec("tb", 1, "hook-b", "Stop", "2026-01-01T00:00:03Z", "other repository"),
 		rec("", 0, "stranger", "Stop", "2026-01-01T00:00:04Z", "unknown session"),
 	}
-	if n := apply(s, "O/R", records, time.Unix(100, 0)); n != 2 {
+	// Later than every record below.
+	now := time.Date(2034, 1, 1, 0, 0, 0, 0, time.UTC)
+	if n := apply(s, "O/R", records, now); n != 2 {
 		t.Fatal(n)
 	}
 	a := s.Jobs[0]
 	if a.State != "ok" || a.HookSessionID != "hook-a" || len(a.Replies) != 2 || a.Replies[0].Event != "SessionStart" || len(s.Jobs[1].Replies) != 0 {
 		t.Fatalf("%+v", a)
 	}
-	if apply(s, "o/r", records, time.Unix(200, 0)) != 0 || !s.Jobs[0].UpdatedAt.Equal(time.Unix(100, 0)) {
+	if apply(s, "o/r", records, now.Add(time.Second)) != 0 || !s.Jobs[0].UpdatedAt.Equal(now) {
 		t.Fatal("duplicates counted")
 	}
 	// A reply to a turn whose send timed out advances the job.
-	if apply(s, "o/r", []hookRecord{rec("ta", 2, "hook-a", "Stop", "2026-01-01T00:01:00Z", strings.Repeat("é", maxReplyBytes))}, time.Unix(300, 0)) != 1 || s.Jobs[0].Turn != 2 || len(s.Jobs[0].Replies[2].Message) > maxReplyBytes+20 {
+	if apply(s, "o/r", []hookRecord{rec("ta", 2, "hook-a", "Stop", "2026-01-01T00:01:00Z", strings.Repeat("é", maxReplyBytes))}, now) != 1 || s.Jobs[0].Turn != 2 || len(s.Jobs[0].Replies[2].Message) > maxReplyBytes+20 {
 		t.Fatal("late turn")
 	}
 	// The reply list is bounded and dropped replies do not come back.
@@ -87,9 +97,182 @@ func TestApplyMatching(t *testing.T) {
 	for i := range maxReplies + 5 {
 		many = append(many, rec("ta", 1, "hook-a", "Stop", time.Unix(int64(2e9)+int64(i), 0).UTC().Format(time.RFC3339), "m"))
 	}
-	apply(s, "o/r", many, time.Unix(400, 0))
-	if len(s.Jobs[0].Replies) != maxReplies || apply(s, "o/r", many, time.Unix(500, 0)) != 0 {
+	apply(s, "o/r", many, now)
+	if len(s.Jobs[0].Replies) != maxReplies || apply(s, "o/r", many, now) != 0 {
 		t.Fatal("bound")
+	}
+}
+
+func stopRecord(token string, turn int, stamp time.Time, msg string) hookRecord {
+	return hookRecord{Token: token, Turn: turn, SessionID: "hook-a", Event: "Stop", Timestamp: stamp.UTC().Format(time.RFC3339), Message: msg}
+}
+
+func TestApplyIgnoresFutureRecords(t *testing.T) {
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	s := &Store{Jobs: []Job{{ID: "a", Token: "ta", Repo: "o/r", Turn: 1, NextTurn: 2}}}
+	if apply(s, "o/r", []hookRecord{stopRecord("ta", 1, now.Add(maxSkew+time.Minute), "future")}, now) != 0 {
+		t.Fatal("future record counted")
+	}
+	if j := s.Jobs[0]; len(j.Replies) != 0 || j.RepliedTurn != 0 || j.HookSessionID != "" {
+		t.Fatalf("%+v", j)
+	}
+	if apply(s, "o/r", []hookRecord{stopRecord("ta", 1, now.Add(time.Minute), "skewed")}, now) != 1 {
+		t.Fatal("small skew rejected")
+	}
+}
+
+func TestApplyCompletionOutlivesReplyList(t *testing.T) {
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	real := stopRecord("ta", 2, now.Add(-time.Hour), "real")
+	// Later records for an earlier turn, including ones sharing a timestamp.
+	var forged []hookRecord
+	for i := range maxReplies {
+		forged = append(forged, stopRecord("ta", 1, now.Add(-time.Minute), "forged "+strconv.Itoa(i)))
+	}
+	for name, batches := range map[string][][]hookRecord{
+		"real first":   {{real}, forged},
+		"forged first": {forged, {real}},
+	} {
+		s := &Store{Jobs: []Job{{ID: "a", Token: "ta", Repo: "o/r", Turn: 2, NextTurn: 3}}}
+		for _, records := range batches {
+			apply(s, "o/r", records, now)
+		}
+		j := s.Jobs[0]
+		if j.State != "ok" || !j.Replied(2) || j.RepliedTurn != 2 || len(j.Replies) != maxReplies {
+			t.Fatal(name, j.State, j.RepliedTurn, len(j.Replies))
+		}
+	}
+	// Equal timestamps: reading the same file again changes nothing.
+	s := &Store{Jobs: []Job{{ID: "a", Token: "ta", Repo: "o/r", Turn: 1, NextTurn: 2}}}
+	all := append(forged, stopRecord("ta", 1, now.Add(-time.Minute), "one more"))
+	apply(s, "o/r", all, now)
+	kept := slices.Clone(s.Jobs[0].Replies)
+	if apply(s, "o/r", all, now) != 0 || !slices.Equal(kept, s.Jobs[0].Replies) {
+		t.Fatal("evicted replies came back")
+	}
+}
+
+func TestLoadDerivesRepliedTurn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cloud-jobs.json")
+	old := `{"jobs":[{"id":"a","turn":2,"next_turn":3,"state":"ok","replies":[{"turn":2,"hook_event_name":"Stop","timestamp":"2026-01-01T00:00:00Z","message":"m"},{"turn":3,"hook_event_name":"SessionStart","timestamp":"2026-01-01T00:00:01Z","message":"started"}]}]}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(path)
+	if err != nil || s.Jobs[0].RepliedTurn != 2 || !s.Jobs[0].Replied(2) || s.Jobs[0].Replied(3) || s.Jobs[0].Replied(0) {
+		t.Fatalf("%+v %v", s.Jobs, err)
+	}
+	s.Jobs[0].Refresh()
+	if s.Jobs[0].State != "ok" {
+		t.Fatal(s.Jobs[0].State)
+	}
+}
+
+// treeGitHub serves a replies branch whose files report the given sizes.
+type treeGitHub struct {
+	rev   int
+	files map[string]string
+	sizes map[string]int64 // overrides the content length
+	huge  map[string]bool  // the blob fetch is over maxAPIBody
+	blobs []string
+}
+
+func (g *treeGitHub) Do(_ context.Context, _, path, etag string, _ []byte) (Response, error) {
+	names := slices.Sorted(maps.Keys(g.files))
+	sha := func(name string) string {
+		return fmt.Sprintf("%040x", 1000*len(g.files[name])+slices.Index(names, name))
+	}
+	var body any
+	switch {
+	case strings.HasSuffix(path, "/ref/heads/replies"):
+		tag := strconv.Itoa(g.rev)
+		if etag == tag {
+			return Response{Status: 304}, nil
+		}
+		b, _ := json.Marshal(map[string]any{"ref": repliesRef, "object": map[string]string{"sha": fmt.Sprintf("%040x", g.rev+1)}})
+		return Response{Status: 200, ETag: tag, Body: b}, nil
+	case strings.Contains(path, "/trees/"):
+		var tree []map[string]any
+		for _, name := range names {
+			size, ok := g.sizes[name]
+			if !ok {
+				size = int64(len(g.files[name]))
+			}
+			tree = append(tree, map[string]any{"path": name, "type": "blob", "sha": sha(name), "size": size})
+		}
+		body = map[string]any{"tree": tree}
+	default:
+		for _, name := range names {
+			if strings.HasSuffix(path, sha(name)) {
+				g.blobs = append(g.blobs, name)
+				if g.huge[name] {
+					return Response{}, errTooLarge
+				}
+				body = map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(g.files[name]))}
+			}
+		}
+	}
+	b, _ := json.Marshal(body)
+	return Response{Status: 200, Body: b}, nil
+}
+
+func TestPollSkipsOversizedFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cloud-jobs.json")
+	if err := Update(path, func(s *Store) error {
+		s.Add(Job{ID: "a", Token: "ta", Repo: "o/r", HookSessionID: "big.session", Turn: 1, NextTurn: 2})
+		s.Add(Job{ID: "b", Token: "tb", Repo: "o/r", Turn: 1, NextTurn: 2})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now
+	line := func(token string) string {
+		b, _ := json.Marshal(stopRecord(token, 1, now().Add(-time.Minute), "done"))
+		return string(b) + "\n"
+	}
+	big, surprise := "replies/big_session.jsonl", "replies/surprise.jsonl"
+	gh := &treeGitHub{
+		files: map[string]string{big: "x", "replies/fine.jsonl": line("tb"), surprise: "xx"},
+		sizes: map[string]int64{big: maxReplyFile + 1},
+		huge:  map[string]bool{surprise: true},
+	}
+	want := []SkippedFile{{Path: big, Size: maxReplyFile + 1}, {Path: surprise, Size: 2}}
+	poll := func(status string, replies int, blobs ...string) {
+		t.Helper()
+		gh.blobs = nil
+		r, err := Poll(context.Background(), gh, path, "o/r", now)
+		if err != nil || r.Status != status || r.NewReplies != replies || !slices.Equal(r.Skipped, want) || !slices.Equal(gh.blobs, blobs) {
+			t.Fatalf("%+v %v %v", r, err, gh.blobs)
+		}
+	}
+	poll("updated", 1, "replies/fine.jsonl", surprise)
+	s, _ := Load(path)
+	a, b := s.Find("a"), s.Find("b")
+	if b.State != "ok" || a.SkippedFile != big || !strings.Contains(a.Summary, "too large") || b.SkippedFile != "" {
+		t.Fatalf("%+v %+v", a, b)
+	}
+	// Unchanged branch, then a moved one: neither file is fetched again.
+	poll("not_modified", 0)
+	gh.rev++
+	poll("updated", 0)
+	// The note goes once the file is small enough to read.
+	gh.rev++
+	gh.files[big], gh.sizes = line("ta"), nil
+	want = want[1:]
+	poll("updated", 1, big)
+	s, _ = Load(path)
+	if a = s.Find("a"); a.SkippedFile != "" || a.State != "ok" || a.Summary != "turn 1 replied" {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestHTTPTransportReportsTooLarge(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, maxAPIBody+1))
+	}))
+	defer server.Close()
+	if _, err := (HTTPGitHub{BaseURL: server.URL}).Do(context.Background(), "GET", "/repos/o/r", "", nil); !errors.Is(err, errTooLarge) {
+		t.Fatal(err)
 	}
 }
 
@@ -248,6 +431,94 @@ func TestHookScript(t *testing.T) {
 	// An unreachable remote still exits 0.
 	git("remote", "set-url", "origin", filepath.Join(root, "missing"))
 	hook(true, map[string]any{"hook_event_name": "Stop", "session_id": "s1", "last_assistant_message": "lost"})
+}
+
+func TestHookCacheDirectory(t *testing.T) {
+	root := t.TempDir()
+	script := filepath.Join(root, "hook.sh")
+	if err := os.WriteFile(script, HookScript, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := func(name string, mode os.FileMode) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// prompt runs the hook on a marked prompt, which caches the job.
+	prompt := func(env ...string) {
+		t.Helper()
+		env = append([]string{"PATH=" + os.Getenv("PATH"), "SB_CLOUD_HOOK_FORCE=1", "TMPDIR=" + dir("tmp", 0o700)}, env...)
+		input := `{"hook_event_name":"UserPromptSubmit","session_id":"s1","prompt":"[sb-cloud-job:sbcloud-0123456789abcdef turn:1]"}`
+		if out := run(t, root, env, input, "bash", "-c", `umask 022; exec bash "$0"`, script); out != "" {
+			t.Fatal(out)
+		}
+	}
+	empty := func(path string) bool {
+		entries, err := os.ReadDir(path)
+		return err == nil && len(entries) == 0
+	}
+	check := func(cache string) {
+		t.Helper()
+		for path, mode := range map[string]os.FileMode{cache: 0o700, filepath.Join(cache, "s1.job"): 0o600} {
+			info, err := os.Lstat(path)
+			if err != nil || info.Mode().Perm() != mode {
+				t.Fatal(path, info, err)
+			}
+		}
+		if entries, _ := os.ReadDir(cache); len(entries) != 1 {
+			t.Fatal("left temporary files", entries)
+		}
+	}
+	runtime, home := dir("runtime", 0o700), dir("home", 0o700)
+	prompt("XDG_RUNTIME_DIR="+runtime, "HOME="+home)
+	check(filepath.Join(runtime, "sb-cloud-hook"))
+	if !empty(home) || !empty(filepath.Join(root, "tmp")) {
+		t.Fatal("wrote outside the runtime directory")
+	}
+	prompt("XDG_RUNTIME_DIR="+filepath.Join(root, "missing"), "HOME="+home)
+	check(filepath.Join(home, ".sb-cloud-hook"))
+
+	// A symlink in place of the directory is not written through.
+	linked, target := dir("linked", 0o700), dir("target", 0o700)
+	if err := os.Symlink(target, filepath.Join(linked, "sb-cloud-hook")); err != nil {
+		t.Fatal(err)
+	}
+	prompt("XDG_RUNTIME_DIR=" + linked)
+	if !empty(target) {
+		t.Fatal("followed a directory symlink")
+	}
+	// Nor is a directory others can write to.
+	for name, mode := range map[string]os.FileMode{"group": 0o720, "world": 0o702} {
+		parent := dir(name, 0o700)
+		shared := dir(filepath.Join(name, "sb-cloud-hook"), mode)
+		prompt("XDG_RUNTIME_DIR=" + parent)
+		if !empty(shared) {
+			t.Fatal("used a shared directory", name)
+		}
+	}
+	// A symlink in place of a cache file is replaced, not followed.
+	victim := filepath.Join(root, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(runtime, "sb-cloud-hook")
+	if err := os.Remove(filepath.Join(cache, "s1.job")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(cache, "s1.job")); err != nil {
+		t.Fatal(err)
+	}
+	prompt("XDG_RUNTIME_DIR=" + runtime)
+	check(cache)
+	if b, _ := os.ReadFile(victim); string(b) != "keep" {
+		t.Fatalf("wrote through a symlink: %q", b)
+	}
 }
 
 func TestRecordProjection(t *testing.T) {

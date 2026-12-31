@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,6 +31,8 @@ type fakeGitHub struct {
 	calls  []string
 	hooks  []string
 	status int // for POST hooks
+	// onRef, when set, runs before a ref request is answered.
+	onRef func(*http.Request)
 }
 
 func (f *fakeGitHub) set(path, content string) {
@@ -68,6 +71,9 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`{"errors":[{"message":"Hook already exists on this repository"}]}`))
 		}
 	case path == "git/ref/heads/replies":
+		if f.onRef != nil {
+			f.onRef(r)
+		}
 		if len(f.files) == 0 {
 			w.WriteHeader(404)
 			return
@@ -80,9 +86,9 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ref": "refs/heads/replies", "object": map[string]string{"sha": sha(f.rev)}})
 	case strings.HasPrefix(path, "git/trees/"):
-		tree := []map[string]string{}
+		tree := []map[string]any{}
 		for _, name := range names {
-			tree = append(tree, map[string]string{"path": name, "type": "blob", "sha": blob(name)})
+			tree = append(tree, map[string]any{"path": name, "type": "blob", "sha": blob(name), "size": len(f.files[name])})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"tree": tree})
 	case strings.HasPrefix(path, "git/blobs/"):
@@ -403,6 +409,114 @@ func TestCloudPoll(t *testing.T) {
 	}
 	r.want(1, "cloud", "poll", "--job", job.ID, "--watch")
 	r.want(0, "cloud", "poll", "--watch")
+}
+
+// A poll cut short before one whole round has not seen "not_modified".
+func TestCloudPollCutShort(t *testing.T) {
+	r := newCloudRig(t)
+	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
+	job := r.job()
+	r.gh.set("replies/hook-1.jsonl", reply(job.Token, 1, "answer"))
+	r.want(0, "cloud", "poll")
+	status := func(doc map[string]any) string {
+		return doc["repos"].([]any)[0].(map[string]any)["status"].(string)
+	}
+	if got := status(r.want(0, "--json", "cloud", "poll")); got != "not_modified" {
+		t.Fatal(got)
+	}
+	// Timed out, under --watch with and without a job that is already answered.
+	for _, extra := range [][]string{{}, {"--job", job.ID}} {
+		args := append([]string{"--json", "cloud", "poll", "--watch", "--timeout", "1ns"}, extra...)
+		if got := status(r.want(1, args...)); got != "incomplete" || !strings.Contains(r.diag.String(), "cut short") {
+			t.Fatal(got, r.diag.String())
+		}
+	}
+	// Interrupted single poll.
+	r.gh.onRef = func(req *http.Request) {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		select {
+		case <-req.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
+	if got := status(r.want(1, "--json", "cloud", "poll")); got != "incomplete" || !strings.Contains(r.diag.String(), "cut short") {
+		t.Fatal(got, r.diag.String())
+	}
+}
+
+// githubFunc answers polls without a server.
+type githubFunc func(ctx context.Context, path string) (cloud.Response, error)
+
+func (f githubFunc) Do(ctx context.Context, _, path, _ string, _ []byte) (cloud.Response, error) {
+	return f(ctx, path)
+}
+
+func TestWatchRepliesCutShort(t *testing.T) {
+	r := newCloudRig(t)
+	repos := []string{"o/a", "o/b", "o/c"}
+	never := func(cloud.Store) bool { return false }
+	r.app.cloudSleep = func(context.Context, time.Duration) bool { return true }
+	// The context ends on the request numbered cut; o/a fails with HTTP 500
+	// when broken.
+	watch := func(cut int, broken bool) ([]cloud.Result, error) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		calls := 0
+		gh := githubFunc(func(_ context.Context, path string) (cloud.Response, error) {
+			if calls++; calls == cut {
+				cancel()
+				return cloud.Response{}, context.Canceled
+			}
+			if broken && strings.Contains(path, "/o/a/") {
+				return cloud.Response{Status: 500}, nil
+			}
+			return cloud.Response{Status: 304}, nil
+		})
+		return r.app.watchReplies(ctx, gh, repos, time.Second, time.Second, never)
+	}
+	statuses := func(results []cloud.Result) (out []string) {
+		for _, result := range results {
+			out = append(out, result.Status)
+		}
+		return out
+	}
+	results, err := watch(2, false)
+	if err == nil || !slices.Equal(statuses(results), []string{"not_modified", "incomplete", "incomplete"}) {
+		t.Fatal(statuses(results), err)
+	}
+	// An error already seen in the round is kept.
+	if _, err := watch(2, true); err == nil || !strings.Contains(err.Error(), "o/a: ") {
+		t.Fatal(err)
+	}
+	// After a whole round, running out of time is not a failure.
+	if results, err := watch(5, false); err != nil || results[1].Status != "not_modified" {
+		t.Fatal(statuses(results), err)
+	}
+	// But errors from that round, or the one cut short, still are.
+	for _, cut := range []int{4, 5} {
+		if _, err := watch(cut, true); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+			t.Fatal(cut, err)
+		}
+	}
+}
+
+func TestCloudPollReportsSkipped(t *testing.T) {
+	r := newCloudRig(t)
+	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
+	job := r.job()
+	r.gh.set("replies/big\x1b.jsonl", strings.Repeat("x", 5<<20+1))
+	r.gh.set("replies/hook-1.jsonl", reply(job.Token, 1, "answer"))
+	doc := r.want(0, "--json", "cloud", "poll")
+	skipped := doc["repos"].([]any)[0].(map[string]any)["skipped"].([]any)
+	if len(skipped) != 1 || skipped[0].(map[string]any)["size"] != float64(5<<20+1) || r.job().State != "ok" {
+		t.Fatal(r.out.String())
+	}
+	// Still reported in plain output, safely, once the branch is unchanged.
+	r.want(0, "cloud", "poll")
+	if !strings.Contains(r.diag.String(), "skipped oversized reply file replies/big .jsonl") || strings.Contains(r.diag.String(), "\x1b") {
+		t.Fatalf("%q", r.diag.String())
+	}
 }
 
 func TestCloudJobsAndSchema(t *testing.T) {

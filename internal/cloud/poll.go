@@ -21,6 +21,11 @@ const (
 	repliesRef = "refs/heads/replies"
 	// maxBlobs bounds the reply files read by one poll; the rest wait for the next.
 	maxBlobs = 100
+	// maxReplyFile keeps a blob, which GitHub sends base64-encoded, within
+	// maxAPIBody. Larger reply files are skipped.
+	maxReplyFile = 5 << 20
+	// maxSkew is how far ahead of now a record's timestamp may be.
+	maxSkew = 5 * time.Minute
 )
 
 var (
@@ -34,6 +39,14 @@ type Result struct {
 	// Status is updated, not_modified or no_branch.
 	Status     string `json:"status"`
 	NewReplies int    `json:"new_replies"`
+	// Skipped lists the reply files on the branch that are too large to read.
+	Skipped []SkippedFile `json:"skipped,omitempty"`
+}
+
+// SkippedFile is a reply file that was too large to read.
+type SkippedFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 // hookRecord is one line written by the reply hook.
@@ -63,6 +76,7 @@ func Poll(ctx context.Context, gh GitHub, path, repo string, now func() time.Tim
 	}
 	switch resp.Status {
 	case 304:
+		result.Skipped = cache.Skipped
 		return result, nil
 	case 404:
 		// The branch appears with the first reply.
@@ -81,7 +95,7 @@ func Poll(ctx context.Context, gh GitHub, path, repo string, now func() time.Tim
 	if json.Unmarshal(resp.Body, &ref) != nil || ref.Ref != repliesRef || !objectSHA.MatchString(ref.Object.SHA) {
 		return result, errors.New("unexpected GitHub ref response")
 	}
-	next := RepoCache{ETag: resp.ETag, LastSHA: ref.Object.SHA, Blobs: cache.Blobs}
+	next := RepoCache{ETag: resp.ETag, LastSHA: ref.Object.SHA, Blobs: cache.Blobs, Skipped: cache.Skipped}
 	var records []hookRecord
 	if ref.Object.SHA != cache.LastSHA {
 		var tree struct {
@@ -90,6 +104,7 @@ func Poll(ctx context.Context, gh GitHub, path, repo string, now func() time.Tim
 				Path string `json:"path"`
 				Type string `json:"type"`
 				SHA  string `json:"sha"`
+				Size int64  `json:"size"`
 			} `json:"tree"`
 		}
 		if err := getJSON(ctx, gh, base+"trees/"+ref.Object.SHA+"?recursive=1", &tree); err != nil {
@@ -98,13 +113,25 @@ func Poll(ctx context.Context, gh GitHub, path, repo string, now func() time.Tim
 		if tree.Truncated {
 			return result, errors.New("replies branch is too large for GitHub to list; delete old files from it")
 		}
-		next.Blobs = map[string]string{}
+		next.Blobs, next.Skipped = map[string]string{}, nil
+		skip := func(path, sha string, size int64) {
+			next.Blobs[path] = sha
+			next.Skipped = append(next.Skipped, SkippedFile{Path: path, Size: size})
+		}
 		read := 0
 		for _, entry := range tree.Tree {
 			if entry.Type != "blob" || !replyPath.MatchString(entry.Path) || !objectSHA.MatchString(entry.SHA) {
 				continue
 			}
+			if entry.Size > maxReplyFile {
+				skip(entry.Path, entry.SHA, entry.Size)
+				continue
+			}
 			if cache.Blobs[entry.Path] == entry.SHA {
+				// Also remember a file that only its blob fetch found too large.
+				if i := slices.IndexFunc(cache.Skipped, func(f SkippedFile) bool { return f.Path == entry.Path }); i >= 0 {
+					next.Skipped = append(next.Skipped, cache.Skipped[i])
+				}
 				next.Blobs[entry.Path] = entry.SHA
 				continue
 			}
@@ -117,7 +144,10 @@ func Poll(ctx context.Context, gh GitHub, path, repo string, now func() time.Tim
 				Content  string `json:"content"`
 				Encoding string `json:"encoding"`
 			}
-			if err := getJSON(ctx, gh, base+"blobs/"+entry.SHA, &blob); err != nil {
+			if err := getJSON(ctx, gh, base+"blobs/"+entry.SHA, &blob); errors.Is(err, errTooLarge) {
+				skip(entry.Path, entry.SHA, entry.Size)
+				continue
+			} else if err != nil {
 				return result, err
 			}
 			data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(blob.Content, "\n", ""))
@@ -134,12 +164,45 @@ func Poll(ctx context.Context, gh GitHub, path, repo string, now func() time.Tim
 		current := s.Repos[key]
 		unchanged := current.ETag == cache.ETag && current.LastSHA == cache.LastSHA && maps.Equal(current.Blobs, cache.Blobs)
 		result.NewReplies = apply(s, repo, records, now())
+		noteSkipped(s, repo, next.Skipped, now())
 		if unchanged {
 			s.Repos[key] = next
 		}
 		return nil
 	})
+	result.Skipped = next.Skipped
 	return result, err
+}
+
+var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+
+// replyFile is the path the hook writes for a hook session id.
+func replyFile(session string) string {
+	name := unsafeName.ReplaceAllString(session, "_")
+	return "replies/" + name[:min(len(name), 128)] + ".jsonl"
+}
+
+// noteSkipped marks the jobs of repo whose reply file is among skipped, and
+// clears the mark from the others.
+func noteSkipped(s *Store, repo string, skipped []SkippedFile, now time.Time) {
+	for i := range s.Jobs {
+		j := &s.Jobs[i]
+		if !strings.EqualFold(j.Repo, repo) {
+			continue
+		}
+		note := ""
+		for _, f := range skipped {
+			for _, id := range []string{j.HookSessionID, j.SessionID} {
+				if id != "" && f.Path == replyFile(id) {
+					note = f.Path
+				}
+			}
+		}
+		if note != j.SkippedFile {
+			j.SkippedFile, j.UpdatedAt = note, now.UTC()
+			j.Refresh()
+		}
+	}
 }
 
 func statusError(status int) error {
@@ -185,11 +248,17 @@ func apply(s *Store, repo string, records []hookRecord, now time.Time) int {
 	mine := func(j *Job) bool { return strings.EqualFold(j.Repo, repo) }
 	add := func(j *Job, r hookRecord) {
 		reply := jobs.CloudReply{Turn: r.Turn, Event: r.Event, Timestamp: r.Timestamp, Message: clip(r.Message)}
+		// Completion outlives the capped list.
+		if r.Event == "Stop" && r.Turn > j.RepliedTurn {
+			j.RepliedTurn, j.Turn = r.Turn, max(j.Turn, r.Turn)
+			changed[j] = true
+		}
 		if slices.Contains(j.Replies, reply) {
 			return
 		}
-		// An older reply that fell off the capped list must not count as new.
-		if len(j.Replies) == maxReplies && before(reply.Timestamp, j.Replies[0].Timestamp) {
+		// A reply that fell off the capped list must not count as new, or push
+		// out another, including one with the same timestamp.
+		if len(j.Replies) == maxReplies && !before(j.Replies[0].Timestamp, reply.Timestamp) {
 			return
 		}
 		j.Replies = append(j.Replies, reply)
@@ -209,6 +278,10 @@ func apply(s *Store, repo string, records []hookRecord, now time.Time) int {
 		changed[j] = true
 		added++
 	}
+	records = slices.DeleteFunc(slices.Clone(records), func(r hookRecord) bool {
+		stamp, err := time.Parse(time.RFC3339, r.Timestamp)
+		return err != nil || stamp.After(now.Add(maxSkew))
+	})
 	// Token records first: they link the hook session id the others rely on.
 	for _, r := range records {
 		if r.Token == "" {

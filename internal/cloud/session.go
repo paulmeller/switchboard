@@ -106,7 +106,9 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 	var raw []byte
 	var session Session
 	// ready follows the initial delay; retry says settle will send another arrow.
-	var answered, ready, retry bool
+	// twoChoices says the dialog listed exactly the trusting and refusing choice
+	// when the first arrow was sent.
+	var answered, ready, retry, twoChoices bool
 	var arrows int
 	var key string
 	var redraw []byte // output since the last arrow key
@@ -143,6 +145,7 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 		case choiceRefuse:
 			// Move only when both choices are on screen.
 			if key = towardsTrust(text); key != "" {
+				twoChoices = onlyTwoChoices(Strip(crlf.ReplaceAll(raw, []byte("\n"))))
 				return arrow()
 			}
 		}
@@ -169,14 +172,21 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 			case retry:
 				retry = false
 				err = arrow()
-			// The cursor was redrawn and is not on the refusing choice. A
-			// cursor-only redraw does not reprint the choice it moved to.
-			case highlighted(Strip(redraw)) != choiceRefuse:
-				err = enter()
-			case arrows < maxArrows:
-				// The cursor was put back: wait, then move again.
-				retry, redraw = true, nil
-				settle = time.After(trustInitialDelay)
+			default:
+				// Anything but the three cases below gets no key.
+				line := cursorText(Strip(redraw))
+				switch {
+				case choice(line) == choiceTrust:
+					err = enter()
+				// A cursor-only redraw does not reprint the choice it moved
+				// to, which is certain only between two choices.
+				case squash(line) == "" && twoChoices:
+					err = enter()
+				case choice(line) == choiceRefuse && arrows < maxArrows:
+					// The cursor was put back: wait, then move again.
+					retry, redraw = true, nil
+					settle = time.After(trustInitialDelay)
+				}
 			}
 			if err != nil {
 				return Session{}, err
@@ -292,7 +302,14 @@ const (
 	choiceRefuse
 )
 
-var trustingChoice = regexp.MustCompile(`^(\d\.)?(yes,itrustthisfolder|trustthisfolder($|[^?]))`)
+var (
+	// trustingChoice is the exact wording, matched on the squashed line: a wider
+	// label is a different permission.
+	trustingChoice = regexp.MustCompile(`^(\d\.)?yes,itrustthisfolder$`)
+	// optionLike is a line that reads as a choice wherever it stands.
+	optionLike = regexp.MustCompile(`^(\d+\.|yes)`)
+	crlf       = regexp.MustCompile(`\r+\n`)
+)
 
 const cursorMark = "❯"
 
@@ -308,14 +325,56 @@ func choice(line string) int {
 	return choiceUnknown
 }
 
-// highlighted reads the option on the line of the dialog's last cursor mark.
-func highlighted(text string) int {
+// cursorText is the rest of the line after the last cursor mark.
+func cursorText(text string) string {
 	i := strings.LastIndex(text, cursorMark)
 	if i < 0 {
-		return choiceUnknown
+		return ""
 	}
 	line, _, _ := strings.Cut(text[i+len(cursorMark):], "\n")
-	return choice(line)
+	return line
+}
+
+// highlighted reads the option on the line of the dialog's last cursor mark.
+func highlighted(text string) int {
+	return choice(cursorText(text))
+}
+
+// onlyTwoChoices reports whether the dialog offers the trusting and a refusing
+// choice and nothing else. The options run from the start of the cursor's block
+// of lines to the key hint; any other line there counts as another choice, as
+// does a line elsewhere that reads like one. text has one newline per row.
+func onlyTwoChoices(text string) bool {
+	lines := strings.Split(text, "\n")
+	cursor := -1
+	for i, line := range lines {
+		if strings.Contains(line, cursorMark) {
+			cursor = i
+		}
+	}
+	if cursor < 0 {
+		return false
+	}
+	start := cursor
+	for start > 0 && squash(lines[start-1]) != "" {
+		start--
+	}
+	var trust, refuse, other int
+	footer := false
+	for i, line := range lines {
+		option := squash(strings.Replace(line, cursorMark, "", 1))
+		footer = footer || i > cursor && (strings.Contains(option, "entertoconfirm") || strings.Contains(option, "esctocancel"))
+		listed := i >= start && !footer && option != ""
+		switch kind := choice(option); {
+		case kind == choiceTrust:
+			trust++
+		case kind == choiceRefuse:
+			refuse++
+		case listed || optionLike.MatchString(option):
+			other++
+		}
+	}
+	return trust == 1 && refuse == 1 && other == 0
 }
 
 // towardsTrust is the arrow key leading from the refusing choice to the trusting

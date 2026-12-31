@@ -18,6 +18,9 @@ const (
 	maxAPIBody = 8 << 20
 )
 
+// errTooLarge is a response body over maxAPIBody.
+var errTooLarge = errors.New("GitHub response too large")
+
 // Response is one GitHub REST reply. Non-2xx statuses are not errors.
 type Response struct {
 	Status int
@@ -69,8 +72,11 @@ func (g HTTPGitHub) Do(ctx context.Context, method, path, etag string, body []by
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIBody+1))
-	if err != nil || len(data) > maxAPIBody {
-		return Response{}, errors.New("GitHub response unreadable or too large")
+	if err != nil {
+		return Response{}, errors.New("GitHub response unreadable")
+	}
+	if len(data) > maxAPIBody {
+		return Response{}, errTooLarge
 	}
 	return Response{Status: resp.StatusCode, ETag: resp.Header.Get("ETag"), Body: data}, nil
 }

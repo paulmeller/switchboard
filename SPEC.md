@@ -611,25 +611,36 @@ account is eligible.
   report, then tears the process group down. The folder-trust dialog is answered
   only with `--trust`, at the canonical repository root; without `--trust` it
   exits 1. No key is sent until 500ms after the dialog appears, as claude may
-  reset the cursor while starting. Enter is pressed with the cursor on the
-  trusting choice, or, when it starts on `No` and both choices are listed, after
-  an arrow key towards the trusting choice and a redraw of the cursor that does
-  not show it on `No` (250ms settle). A redraw still on `No` is retried 500ms
-  later, three arrows at most. No other prompt gets input.
+  reset the cursor while starting. The trusting choice is the exact wording
+  `Yes, I trust this folder`, optionally numbered; a wider label never counts.
+  Enter is pressed with the cursor on it, or, when the cursor starts on `No` and
+  both choices are listed, after an arrow key towards it and a redraw (250ms
+  settle) that shows the cursor on that exact wording. A cursor-only redraw (no
+  option text on the cursor's line) counts only when the dialog listed exactly
+  two choices, the trusting one and a `No,` one. A redraw still on `No` is
+  retried 500ms later, three arrows at most; any other redraw gets no Enter. No
+  other prompt gets input.
 - `send` runs `claude -p <prompt> --cloud <session> --output-format json` on the
   job's account (or `--account`), at most 60s. Turn numbers are never reused.
 - `poll` reads only `refs/heads/replies`, with `If-None-Match`, over REST with
   `GH_TOKEN`/`GITHUB_TOKEN` or else `gh api`. 404 means no replies yet. Lines
-  match by job token and turn, or by an already linked hook session id. A job is
-  `ok` when its latest sent turn has a `Stop` reply, else `running`. `--watch` is
-  bounded by `--timeout` and backs off to `--max-backoff`. No `--dry-run`.
+  match by job token and turn, or by an already linked hook session id; records
+  stamped over 5 minutes ahead are ignored. A job is `ok` when its latest sent
+  turn has a `Stop` reply, else `running`; the highest answered turn is stored,
+  so the capped reply list cannot undo it. Reply files over 5 MiB (by tree size)
+  are skipped, reported in the poll result and noted on a job whose session
+  names the file. `--watch` is bounded by `--timeout` and backs off to
+  `--max-backoff`. A poll cut short (timeout or interrupt) before one whole round
+  exits 1 and marks unread repositories `incomplete`. No `--dry-run`.
 - `setup` installs and pushes the reply hook (current branch, or a temporary
   worktree for `--branch`/`--pr`) and optionally creates a push webhook whose
   secret is read from the environment and sent only in the request body. The
   hook does nothing outside cloud sessions and reports no reply text for
-  sessions without a job marker.
+  sessions without a job marker. It caches the marker in a 0700 per-user
+  directory (under `XDG_RUNTIME_DIR`, else `HOME`, else `/tmp` with the uid) and
+  does nothing if that path is a symlink, foreign-owned or group/world-writable.
 - State is `cloud-jobs.json` (`SB_CLOUD_STATE`), 0600, atomic under a flock:
-  200 jobs, 50 replies each, 16 KiB per reply; no prompts or CLI output. `sb
+  200 jobs, 50 replies each, 16 KiB per reply, 5 MiB per reply file; no prompts or CLI output. `sb
   jobs` projects it without network access. Replies are untrusted text.
 - Exit codes: 0; 1 launch, delivery, GitHub or `--wait` failure; 2 invalid
   input; 3 no eligible account. Tests use a fake `claude`, a local HTTP server

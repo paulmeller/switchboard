@@ -361,13 +361,18 @@ func cloudLine(j cloud.Job) string {
 			reply = r.Message
 		}
 	}
-	reply = strings.Map(func(r rune) rune {
+	reply = terminalSafe(reply)
+	return fmt.Sprintf("%s\t%s\t%s\t%s\tturn %d\t%s\t%s", j.ID, j.Repo, j.Account, j.State, j.Turn, j.SessionURL, reply)
+}
+
+// terminalSafe blanks control and format characters in untrusted text.
+func terminalSafe(s string) string {
+	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ' '
 		}
 		return r
-	}, reply)
-	return fmt.Sprintf("%s\t%s\t%s\t%s\tturn %d\t%s\t%s", j.ID, j.Repo, j.Account, j.State, j.Turn, j.SessionURL, reply)
+	}, s)
 }
 
 func (a *App) cloudSend(c CLI, accountFlag bool) int {
@@ -523,7 +528,8 @@ func (a *App) sleep(ctx context.Context, d time.Duration) bool {
 
 // watchReplies polls repos until done reports true (nil: after one round) or ctx
 // ends. The wait doubles up to maxBackoff while nothing changes and returns to
-// interval when replies arrive. The error is that of the last round.
+// interval when replies arrive. The error is that of the last round. A first
+// round cut short by ctx is an error, and what it did not poll is incomplete.
 func (a *App) watchReplies(ctx context.Context, gh cloud.GitHub, repos []string, interval, maxBackoff time.Duration, done func(cloud.Store) bool) ([]cloud.Result, error) {
 	path := a.cloudPath()
 	results := make([]cloud.Result, len(repos))
@@ -532,13 +538,20 @@ func (a *App) watchReplies(ctx context.Context, gh cloud.GitHub, repos []string,
 	}
 	delay := interval
 	var last error
+	complete := false // one whole round finished
 	for {
 		added, changed := 0, false
 		var round error
 		for i, repo := range repos {
 			r, err := cloud.Poll(ctx, gh, path, repo, time.Now)
 			if ctx.Err() != nil && err != nil {
-				return results, last
+				if complete {
+					return results, cmp.Or(round, last)
+				}
+				for k := i; k < len(results); k++ {
+					results[k].Status = "incomplete"
+				}
+				return results, cmp.Or(round, fmt.Errorf("%s: poll cut short (timed out or interrupted)", repo))
 			}
 			if err != nil {
 				round = fmt.Errorf("%s: %w", repo, err)
@@ -548,8 +561,9 @@ func (a *App) watchReplies(ctx context.Context, gh cloud.GitHub, repos []string,
 			added += r.NewReplies
 			changed = changed || r.Status == "updated"
 			results[i].Status, results[i].NewReplies = r.Status, results[i].NewReplies+r.NewReplies
+			results[i].Skipped = r.Skipped
 		}
-		last = round
+		last, complete = round, true
 		if done == nil {
 			return results, last
 		}
@@ -658,6 +672,11 @@ func (a *App) cloudPoll(c CLI) int {
 	}
 	if code := a.emit(c, map[string]any{"repos": results, "jobs": rows}, lines); code != 0 {
 		return code
+	}
+	for _, r := range results {
+		for _, f := range r.Skipped {
+			a.diagnostic(fmt.Sprintf("%s: skipped oversized reply file %s (%d bytes)", r.Repo, terminalSafe(f.Path), f.Size))
+		}
 	}
 	if pollErr != nil {
 		return a.fail(1, pollErr.Error())
@@ -770,7 +789,7 @@ func createWebhook(ctx context.Context, gh cloud.GitHub, repo, target, secret st
 }
 
 func cloudContract() map[string]any {
-	job := []string{"id", "job_token", "repo", "account", "cwd", "title", "session_id", "session_url", "hook_session_id", "turn", "next_turn", "state", "summary", "created_at", "updated_at", "replies"}
+	job := []string{"id", "job_token", "repo", "account", "cwd", "title", "session_id", "session_url", "hook_session_id", "turn", "next_turn", "state", "summary", "created_at", "updated_at", "replies", "replied_turn", "skipped_file"}
 	return map[string]any{
 		"usage": []string{
 			"sb cloud claude [profile] [--cwd DIR] [--repo OWNER/NAME] (--prompt TEXT | --prompt-file FILE|-) [--trust] [--wait] [--timeout 5m] [--poll-interval 5s]",
@@ -781,10 +800,10 @@ func cloudContract() map[string]any {
 		"job":    job,
 		"states": []string{"running", "ok"},
 		"reply":  []string{"turn", "hook_event_name", "timestamp", "message"},
-		"poll":   map[string]any{"fields": []string{"repos", "jobs"}, "repo_fields": []string{"repo", "status", "new_replies"}, "status": []string{"updated", "not_modified", "no_branch", "error"}},
+		"poll":   map[string]any{"fields": []string{"repos", "jobs"}, "repo_fields": []string{"repo", "status", "new_replies", "skipped"}, "skipped_fields": []string{"path", "size"}, "status": []string{"updated", "not_modified", "no_branch", "error", "incomplete"}},
 		"setup":  []string{"dry_run", "repo", "files", "branch", "pr", "pull_request (URL|null)", "webhook (created|exists|null; dry run: {url, events}|null)"},
 		"exit":   "0 success; 1 launch, delivery, GitHub or --wait failure (the job stays tracked); 2 invalid input; 3 no eligible account",
-		"limits": "prompt argument 100 KiB; reply 16 KiB; 50 replies per job; 200 jobs",
+		"limits": "prompt argument 100 KiB; reply file 5 MiB; reply 16 KiB; 50 replies per job; 200 jobs",
 	}
 }
 

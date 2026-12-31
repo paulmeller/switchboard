@@ -49,7 +49,18 @@ Each prompt ends with `[sb-cloud-job:<token> turn:<n>]`. On `Stop`, the hook
 appends one JSON line to `replies/<session>.jsonl` on the `replies` branch using
 a temporary index, so the session's working tree, index and branch are untouched.
 `sb cloud poll` reads that branch only, matches lines by token and turn, and
-marks the job `ok` when its latest turn is answered, otherwise `running`.
+marks the job `ok` when its latest turn is answered, otherwise `running`. That
+completion is kept even after the reply drops out of the 50 kept per job.
+Records stamped more than 5 minutes in the future are ignored.
+
+A reply file over 5 MiB is not read. `sb cloud poll` reports it (`skipped` in
+`--json`, a diagnostic otherwise) and notes it on the job when its name matches
+the job's session; delete the file from the `replies` branch to clear it.
+
+Between hook events the job marker is cached in a directory private to your
+user: `$XDG_RUNTIME_DIR/sb-cloud-hook`, else `$HOME/.sb-cloud-hook`, else
+`/tmp/sb-cloud-hook-<uid>`. The hook does nothing if that path is a symlink,
+belongs to another user or is writable by group or others.
 
 Sessions sb did not start report only that they started, never reply text.
 
@@ -68,7 +79,15 @@ unless all of these hold:
 
 - you passed `--trust`;
 - `--cwd` is the root of the validated git repository;
-- the terminal shows the trust dialog with the cursor on the trusting choice.
+- the terminal shows the trust dialog with the cursor on the trusting choice,
+  worded exactly `Yes, I trust this folder` (it may be numbered). A wider label,
+  such as one that also covers parent directories, does not count.
+
+When the cursor starts on a `No,` choice and the trusting choice is listed too,
+sb sends an arrow key and presses Enter only when the redraw shows the cursor on
+that exact wording. A redraw that moves the cursor without reprinting the label
+counts only when the dialog listed exactly those two choices. Otherwise sb sends
+no Enter and gives up after the timeout.
 
 Without `--trust`, sb stops `claude` and exits 1. Review the repository first.
 Any other prompt (sign-in, onboarding) gets no input: sb gives up after 90
@@ -81,6 +100,10 @@ Polling is the default and needs no public endpoint. sb uses `GH_TOKEN` or
 unchanged branch costs one `304` request. Under `--watch` the wait doubles while
 nothing changes, up to `--max-backoff`, and returns to `--interval` when replies
 arrive.
+
+A poll that times out or is interrupted before every repository has been read
+once exits 1, with the unread ones marked `incomplete`. A `--watch` timeout after
+that exits 0, unless a poll failed or `--job` is still unanswered.
 
 If you run your own receiver, setup can also create a GitHub push webhook:
 
@@ -105,8 +128,8 @@ not send.
   without replying stays `running`. Open its session URL.
 - A follow-up typed in the web app is filed under the last turn sb sent.
 - If `send` times out, the message may have arrived. Check before resending.
-- A reply is kept up to 16 KiB; sb keeps 50 replies per job and 200 jobs, in
-  `cloud-jobs.json` under `$XDG_STATE_HOME/switchboard` (mode 0600, or set
+- A reply file is read up to 5 MiB and a reply is kept up to 16 KiB; sb keeps
+  50 replies per job and 200 jobs, in `cloud-jobs.json` under `$XDG_STATE_HOME/switchboard` (mode 0600, or set
   `SB_CLOUD_STATE`).
 - `--stop-at` applies to `claude` and `send`; `--tag` does not apply.
 - `sb cloud` depends on what `claude --cloud` prints and on its trust dialog.

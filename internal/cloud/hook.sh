@@ -6,8 +6,20 @@
 exec >/dev/null
 export GIT_TERMINAL_PROMPT=0
 
-dir="${TMPDIR:-/tmp}/sb-cloud-hook"
-(umask 077 && mkdir -p "$dir") || exit 0
+# The session cache is private to this user. A path another user could have
+# prepared (a symlink, a foreign or shared directory) is left alone.
+umask 077
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
+  dir="$XDG_RUNTIME_DIR/sb-cloud-hook"
+elif [ -n "${HOME:-}" ]; then
+  dir="$HOME/.sb-cloud-hook"
+else
+  dir="/tmp/sb-cloud-hook-$UID"
+fi
+mkdir -m 0700 "$dir" 2>/dev/null
+[ ! -L "$dir" ] && [ -d "$dir" ] && [ -O "$dir" ] || exit 0
+shared="$(find "$dir" -prune \( -perm -020 -o -perm -002 \) -print)" || exit 0
+[ -z "$shared" ] || exit 0
 work="$(mktemp -d "$dir/run.XXXXXX")" || exit 0
 trap 'rm -rf "$work"' EXIT
 cat >"$work/input"
@@ -15,7 +27,7 @@ cat >"$work/input"
 # Writes the record to $work/record and prints "<event> <file name>" on fd 3.
 # -I keeps Python from importing modules out of the repository.
 meta="$(python3 -I - "$work" "$dir" 3>&1 <<'PY'
-import datetime, json, os, re, sys
+import datetime, json, os, re, sys, tempfile
 
 work, cache = sys.argv[1], sys.argv[2]
 with open(os.path.join(work, "input"), encoding="utf-8", errors="replace") as f:
@@ -31,8 +43,11 @@ cached = os.path.join(cache, safe + ".job")
 if event == "UserPromptSubmit":
     found = marker.findall(str(hook.get("prompt", "")))
     if found:
-        with open(cached, "w") as f:
+        # Renaming over the name never writes through a symlink.
+        fd, temp = tempfile.mkstemp(dir=cache, prefix=".job-")
+        with os.fdopen(fd, "w") as f:
             f.write(" ".join(found[-1]))
+        os.replace(temp, cached)
     sys.exit(0)
 
 def text_of(message):
@@ -59,7 +74,7 @@ if isinstance(transcript, str) and os.path.isfile(transcript):
             elif kind == "assistant" and text.strip():
                 said = text
 try:
-    with open(cached) as f:
+    with os.fdopen(os.open(cached, os.O_RDONLY | os.O_NOFOLLOW)) as f:
         token, turn = f.read().split()
         job = (token, turn)
 except (OSError, ValueError):

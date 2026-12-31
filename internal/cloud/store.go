@@ -37,27 +37,36 @@ type Job struct {
 	HookSessionID string `json:"hook_session_id,omitempty"`
 	// Turn is the latest turn known to be sent; NextTurn is the next to use.
 	// They differ after a send whose outcome is unknown.
-	Turn      int               `json:"turn"`
-	NextTurn  int               `json:"next_turn"`
-	State     string            `json:"state"`
-	Summary   string            `json:"summary"`
-	CreatedAt time.Time         `json:"created_at"`
-	UpdatedAt time.Time         `json:"updated_at"`
-	Replies   []jobs.CloudReply `json:"replies,omitempty"`
+	Turn     int `json:"turn"`
+	NextTurn int `json:"next_turn"`
+	// RepliedTurn is the highest turn that has had a Stop reply, kept after the
+	// reply leaves Replies.
+	RepliedTurn int `json:"replied_turn,omitempty"`
+	// SkippedFile is this job's reply file when it is too large to read.
+	SkippedFile string            `json:"skipped_file,omitempty"`
+	State       string            `json:"state"`
+	Summary     string            `json:"summary"`
+	CreatedAt   time.Time         `json:"created_at"`
+	UpdatedAt   time.Time         `json:"updated_at"`
+	Replies     []jobs.CloudReply `json:"replies,omitempty"`
 }
 
 // Replied reports whether turn has a Stop reply.
 func (j Job) Replied(turn int) bool {
-	return slices.ContainsFunc(j.Replies, func(r jobs.CloudReply) bool { return r.Event == "Stop" && r.Turn == turn })
+	return turn > 0 && turn == j.RepliedTurn ||
+		slices.ContainsFunc(j.Replies, func(r jobs.CloudReply) bool { return r.Event == "Stop" && r.Turn == turn })
 }
 
 // Refresh derives State and Summary from the latest sent turn.
 func (j *Job) Refresh() {
 	if j.Replied(j.Turn) {
 		j.State, j.Summary = "ok", fmt.Sprintf("turn %d replied", j.Turn)
-		return
+	} else {
+		j.State, j.Summary = "running", fmt.Sprintf("turn %d awaiting reply", j.Turn)
 	}
-	j.State, j.Summary = "running", fmt.Sprintf("turn %d awaiting reply", j.Turn)
+	if j.SkippedFile != "" {
+		j.Summary += "; reply file too large, skipped"
+	}
 }
 
 // Record projects the job onto the shared job status record.
@@ -69,8 +78,10 @@ func (j Job) Record() jobs.Record {
 type RepoCache struct {
 	ETag    string `json:"etag,omitempty"`
 	LastSHA string `json:"last_sha,omitempty"`
-	// Blobs holds the reply files already read, by path.
+	// Blobs holds the reply files already dealt with, by path.
 	Blobs map[string]string `json:"blobs,omitempty"`
+	// Skipped holds those that were too large to read.
+	Skipped []SkippedFile `json:"skipped,omitempty"`
 }
 
 // Store is the content of cloud-jobs.json.
@@ -108,6 +119,15 @@ func Load(path string) (Store, error) {
 	}
 	if err != nil || json.Unmarshal(b, &s) != nil {
 		return s, errors.New("cannot read cloud jobs state")
+	}
+	// Files written before replied_turn say it through their replies.
+	for i := range s.Jobs {
+		j := &s.Jobs[i]
+		for _, r := range j.Replies {
+			if r.Event == "Stop" {
+				j.RepliedTurn = max(j.RepliedTurn, r.Turn)
+			}
+		}
 	}
 	if s.Repos == nil {
 		s.Repos = map[string]RepoCache{}
