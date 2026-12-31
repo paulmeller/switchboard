@@ -11,6 +11,145 @@ import (
 	"switchboard/internal/cloud"
 )
 
+// hookLine is one line as the reply hook writes it; turn 0 is SessionStart.
+func hookLine(token string, turn int, msg string) string {
+	line := reply(token, turn, msg)
+	if turn == 0 {
+		line = strings.NewReplacer(`"Stop"`, `"SessionStart"`, `"turn":0`, `"turn":1`).Replace(line)
+	}
+	return line
+}
+
+// sessionRig has one finished job whose session file holds every turn.
+func sessionRig(t *testing.T) (*cloudRig, cloud.Job) {
+	t.Helper()
+	r := newCloudRig(t)
+	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
+	job := r.job()
+	r.want(0, "cloud", "send", job.ID, "--prompt", "two")
+	r.gh.set("replies/hook-1.jsonl", hookLine(job.Token, 0, "started")+hookLine(job.Token, 1, "first")+hookLine(job.Token, 2, "second"))
+	r.want(0, "cloud", "poll")
+	r.gh.take()
+	return r, r.job()
+}
+
+func TestCloudCleanRewrite(t *testing.T) {
+	r, job := sessionRig(t)
+	const path = "replies/hook-1.jsonl"
+	before, state := r.gh.files[path], r.read(r.app.cloudPath())
+
+	doc := r.want(0, "--json", "--dry-run", "cloud", "clean", "--repo", "o/r")
+	if got := cleaned(doc, "rewritten"); doc["status"] != "would_remove" || len(cleaned(doc, "removed")) != 0 || !strings.Contains(got[path], "drops 2 older lines") {
+		t.Fatal(r.out.String())
+	}
+	r.want(0, "--dry-run", "cloud", "clean", "--repo", "o/r")
+	if !strings.Contains(r.out.String(), "would_rewrite\t"+path+"\t") {
+		t.Fatal(r.out.String())
+	}
+	for _, call := range r.gh.take() {
+		if !strings.HasPrefix(call, "GET ") {
+			t.Fatal("dry run wrote", call)
+		}
+	}
+	if r.gh.files[path] != before || r.read(r.app.cloudPath()) != state {
+		t.Fatal("dry run changed something")
+	}
+
+	tip := r.gh.rev
+	doc = r.want(0, "--json", "cloud", "clean", "--repo", "o/r")
+	if doc["status"] != "removed" || len(cleaned(doc, "rewritten")) != 1 || len(cleaned(doc, "removed")) != 0 {
+		t.Fatal(r.out.String())
+	}
+	latest := hookLine(job.Token, 2, "second")
+	if r.gh.files[path] != latest || len(r.gh.files) != 1 {
+		t.Fatalf("%q", r.gh.files)
+	}
+	if !slices.Equal(r.gh.parents, []string{fmt.Sprintf("%040x", tip)}) || len(r.gh.patches) != 1 || !strings.Contains(r.gh.patches[0], `"force":false`) {
+		t.Fatal(r.gh.parents, r.gh.patches)
+	}
+	if r.read(r.app.cloudPath()) != state {
+		t.Fatal("clean changed local state")
+	}
+
+	// The changed blob is read again and nothing in it is new.
+	r.gh.take()
+	doc = r.want(0, "--json", "cloud", "poll")
+	repo := doc["repos"].([]any)[0].(map[string]any)
+	if repo["status"] != "updated" || repo["new_replies"] != float64(0) || !slices.ContainsFunc(r.gh.take(), func(c string) bool { return strings.HasPrefix(c, "GET git/blobs/") }) {
+		t.Fatal(r.out.String())
+	}
+	if after := r.job(); after.State != "ok" || after.Turn != 2 || after.RepliedTurn != 2 || after.UpdatedAt != job.UpdatedAt || !slices.Equal(after.Replies, job.Replies) {
+		t.Fatalf("%+v", after)
+	}
+	if doc := r.want(0, "--json", "cloud", "clean", "--repo", "o/r"); doc["status"] != "nothing_to_remove" || !strings.Contains(cleaned(doc, "kept")[path], "only the latest reply") {
+		t.Fatal(r.out.String())
+	}
+
+	// The hook appends the next turn to the rewritten file.
+	r.want(0, "cloud", "send", job.ID, "--prompt", "three")
+	r.gh.set(path, r.gh.files[path]+hookLine(job.Token, 3, "third"))
+	r.want(0, "cloud", "poll")
+	if after := r.job(); after.State != "ok" || after.RepliedTurn != 3 || len(after.Replies) != len(job.Replies)+1 {
+		t.Fatalf("%+v", after)
+	}
+	r.want(0, "cloud", "clean", "--repo", "o/r")
+	if r.gh.files[path] != hookLine(job.Token, 3, "third") {
+		t.Fatalf("%q", r.gh.files[path])
+	}
+}
+
+// One commit both rewrites and deletes, and a moved branch is planned again.
+func TestCloudCleanRewriteAndDelete(t *testing.T) {
+	r, job := sessionRig(t)
+	r.gh.set("replies/old.jsonl", hookLine(job.Token, 1, "first"))
+	moves := 0
+	r.gh.onPatch = func() {
+		if moves++; moves == 1 {
+			r.gh.files["replies/hook-1.jsonl"] += hookLine("sbcloud-0000000000000000", 1, "pushed meanwhile")
+			r.gh.rev++
+		}
+	}
+	// The appended line makes the session file mixed, so it is left alone.
+	doc := r.want(0, "--json", "cloud", "clean", "--repo", "o/r")
+	if len(cleaned(doc, "rewritten")) != 0 || len(cleaned(doc, "removed")) != 1 || !strings.Contains(r.gh.files["replies/hook-1.jsonl"], "pushed meanwhile") {
+		t.Fatal(r.out.String())
+	}
+
+	r, job = sessionRig(t)
+	r.gh.set("replies/old.jsonl", hookLine(job.Token, 1, "first"))
+	doc = r.want(0, "--json", "cloud", "clean", "--repo", "o/r")
+	if len(cleaned(doc, "rewritten")) != 1 || len(cleaned(doc, "removed")) != 1 || len(r.gh.patches) != 1 || len(r.gh.files) != 1 || r.gh.files["replies/hook-1.jsonl"] != hookLine(job.Token, 2, "second") {
+		t.Fatal(r.out.String(), r.gh.files)
+	}
+}
+
+// A session file of an unfinished job, or with an unread line, is not rewritten.
+func TestCloudCleanRewriteRefusals(t *testing.T) {
+	r, job := sessionRig(t)
+	const path = "replies/hook-1.jsonl"
+	full := r.gh.files[path]
+	check := func(why string) {
+		t.Helper()
+		doc := r.want(0, "--json", "cloud", "clean", "--repo", "o/r")
+		if doc["status"] != "nothing_to_remove" || !strings.Contains(cleaned(doc, "kept")[path], why) || len(r.gh.patches) != 0 {
+			t.Fatal(r.out.String())
+		}
+	}
+	r.gh.set(path, full+hookLine(job.Token, 2, "not polled"))
+	check("not stored locally")
+	r.gh.set(path, full+"not json\n")
+	check("does not recognise")
+	r.gh.set(path, full)
+	// A send whose outcome is unknown reserves a turn.
+	if err := cloud.Update(r.app.cloudPath(), func(s *cloud.Store) error {
+		s.Find(job.ID).NextTurn++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("is not finished")
+}
+
 // cleanRig has a finished job with a superseded and a latest reply file, an
 // unfinished job, and files clean must not judge as its own.
 func cleanRig(t *testing.T) (*cloudRig, cloud.Job) {
@@ -74,11 +213,11 @@ func TestCloudCleanDryRun(t *testing.T) {
 			t.Fatal("dry run wrote", call)
 		}
 	}
-	if len(r.gh.files) != 8 || r.read(r.app.cloudPath()) != state {
+	if len(cleaned(doc, "rewritten")) != 0 || len(r.gh.files) != 8 || r.read(r.app.cloudPath()) != state {
 		t.Fatal("dry run changed something")
 	}
 	r.want(0, "--dry-run", "cloud", "clean", "--repo", "o/r")
-	for _, want := range []string{"would_remove\treplies/old.jsonl\t", "kept\treplies/hook-1.jsonl\tholds the latest reply", "by hand in the Claude app"} {
+	for _, want := range []string{"would_remove\treplies/old.jsonl\t", "kept\treplies/hook-1.jsonl\tholds only the latest reply", "by hand in the Claude app"} {
 		if !strings.Contains(r.out.String(), want) {
 			t.Error(want, r.out.String())
 		}

@@ -428,6 +428,22 @@ func TestHookScript(t *testing.T) {
 	if author != "sb cloud hook <sb-cloud-hook@users.noreply.invalid>\n" {
 		t.Fatal(author)
 	}
+	// The next turn is appended to a file clean rewrote to its latest reply.
+	all := run(t, bare, env, "", "git", "show", "replies:replies/s1.jsonl")
+	kept := all[strings.Index(all, "\n")+1:]
+	git("fetch", "-q", "origin", "refs/heads/replies")
+	tip := strings.TrimSpace(git("rev-parse", "FETCH_HEAD"))
+	index := append(append([]string{}, env...), "GIT_INDEX_FILE="+filepath.Join(root, "index"), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+	blob := strings.TrimSpace(run(t, work, env, kept, "git", "hash-object", "-w", "--stdin"))
+	run(t, work, index, "", "git", "read-tree", tip)
+	run(t, work, index, "", "git", "update-index", "--cacheinfo", "100644,"+blob+",replies/s1.jsonl")
+	tree := strings.TrimSpace(run(t, work, index, "", "git", "write-tree"))
+	commit := strings.TrimSpace(run(t, work, index, "", "git", "commit-tree", tree, "-p", tip, "-m", "clean"))
+	git("push", "-q", "origin", commit+":refs/heads/replies")
+	hook(true, map[string]any{"hook_event_name": "Stop", "session_id": "s1", "last_assistant_message": "later answer"})
+	if got := read("replies/s1.jsonl"); len(got) != 2 || got[0].Message != "first answer" || got[1].Message != "later answer" {
+		t.Fatalf("%+v", got)
+	}
 	// An unreachable remote still exits 0.
 	git("remote", "set-url", "origin", filepath.Join(root, "missing"))
 	hook(true, map[string]any{"hook_event_name": "Stop", "session_id": "s1", "last_assistant_message": "lost"})

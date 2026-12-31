@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,7 @@ type fakeGitHub struct {
 	onRef func(*http.Request)
 	// Git objects posted by clean. onPatch runs before a ref update is judged.
 	deletes []string
+	writes  map[string]string
 	parents []string
 	patches []string
 	onPatch func()
@@ -98,10 +100,15 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Tree []map[string]any `json:"tree"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&in)
-		f.deletes = nil
+		f.deletes, f.writes = nil, map[string]string{}
 		for _, e := range in.Tree {
-			if v, ok := e["sha"]; ok && v == nil && in.Base == sha(500000+f.rev) {
+			if in.Base != sha(500000+f.rev) {
+				continue
+			}
+			if v, ok := e["sha"]; ok && v == nil {
 				f.deletes = append(f.deletes, e["path"].(string))
+			} else if text, ok := e["content"].(string); ok {
+				f.writes[e["path"].(string)] = text
 			}
 		}
 		w.WriteHeader(201)
@@ -128,6 +135,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, name := range f.deletes {
 			delete(f.files, name)
 		}
+		maps.Copy(f.files, f.writes)
 		f.rev++
 	case strings.HasPrefix(path, "git/trees/"):
 		tree := []map[string]any{}

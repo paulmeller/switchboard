@@ -23,7 +23,7 @@ sb cloud poll --job <id> --watch --timeout 30m
 # 4. See every job, local and cloud.
 sb jobs --json
 
-# 5. Prune old reply files from the replies branch.
+# 5. Prune old replies from the replies branch.
 sb cloud clean --cwd ~/code/app --dry-run
 sb cloud clean --cwd ~/code/app
 ```
@@ -48,25 +48,39 @@ Follow-ups do not rename the session.
 ## Cleaning up
 
 `sb cloud clean [--repo OWNER/NAME] [--cwd DIR] [--dry-run] [--json]` removes old
-reply files from the `replies` branch. `--repo` alone needs no checkout.
+replies from the `replies` branch. `--repo` alone needs no checkout.
 
-A file is removed only if all of these hold:
+A file is touched only if both of these hold:
 
 - every line in it is a reply of a finished local job of that repository (latest
   sent turn answered, and no send with an unknown outcome pending);
-- every such reply is stored in the local job record (run `sb cloud poll` first);
-- it holds nothing of the job's latest turn or latest reply.
+- every such reply is stored in the local job record (run `sb cloud poll` first).
 
-Everything else is kept: files of running jobs, each job's latest reply file,
-files from other machines or unknown sessions, mixed or unrecognised content,
-files over the size limit, and anything that is not `replies/*.jsonl`. The branch
-is never left empty.
+Then:
 
-The hook writes one file per session, with all its turns, so a session's file
-normally holds its latest reply and is kept. Expect "nothing to remove" (exit 0)
-unless a job has replies in more than one file.
+- **Deleted:** the file holds nothing of any job's latest turn or latest reply.
+- **Rewritten:** it holds a latest reply and older lines. The latest `Stop` reply
+  of each job stays (if a late reply to an older turn is newer than the latest
+  turn's, both stay); older replies and `SessionStart` lines go. The job already
+  records which hook session is its own, so polling does not need them.
+- **Kept:** it holds only latest replies, so there is nothing to drop.
 
-The removal is one ordinary commit whose parent is the current branch tip, made
+Everything else is kept too: files of unfinished jobs, files from other machines
+or unknown sessions, mixed or unrecognised content, files over the size limit,
+and anything that is not `replies/*.jsonl`. The branch is never left empty.
+
+sb keeps 50 replies per job, so a session file with older lines than that has
+replies which are no longer stored locally, and is kept.
+
+`--json` lists deleted files in `removed`, rewritten ones in `rewritten` and the
+rest in `kept`, each with a reason. `--dry-run` shows the same plan (plain output:
+`would_remove`, `would_rewrite`, `kept`) and writes nothing.
+
+After a clean, the next `sb cloud poll` reads the changed files, finds no new
+reply and leaves finished jobs finished. A later turn is appended to a rewritten
+file as usual.
+
+The change is one ordinary commit whose parent is the current branch tip, made
 with GitHub's Git data API and a non-forced ref update. If the branch moved, sb
 plans again from the new tip, three times at most, then fails. It never forces,
 rewrites history, deletes the branch or touches another ref, and it does not

@@ -23,7 +23,8 @@ const (
 // errBranchMoved is a ref update GitHub refused as not a fast-forward.
 var errBranchMoved = errors.New("the replies branch kept moving or refused the update; nothing was removed, try again")
 
-// CleanFile is one file of the replies branch and why it is removed or kept.
+// CleanFile is one file of the replies branch and why it is removed, rewritten
+// or kept.
 type CleanFile struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
@@ -32,11 +33,14 @@ type CleanFile struct {
 // CleanResult is the outcome of cleaning one repository's replies branch.
 type CleanResult struct {
 	Repo string `json:"repo"`
-	// Status is removed, would_remove, nothing_to_remove or no_branch.
-	Status  string      `json:"status"`
-	DryRun  bool        `json:"dry_run"`
-	Removed []CleanFile `json:"removed"`
-	Kept    []CleanFile `json:"kept"`
+	// Status is removed, would_remove, nothing_to_remove or no_branch. Removed
+	// covers deleted files and lines dropped from rewritten ones.
+	Status string `json:"status"`
+	DryRun bool   `json:"dry_run"`
+	// Removed lists deleted files; Rewritten those cut to their latest reply.
+	Removed   []CleanFile `json:"removed"`
+	Rewritten []CleanFile `json:"rewritten"`
+	Kept      []CleanFile `json:"kept"`
 	// Commit is the new tip of the branch, when one was pushed.
 	Commit string `json:"commit,omitempty"`
 }
@@ -48,8 +52,8 @@ type treeEntry struct {
 	Size int64  `json:"size"`
 }
 
-// Clean removes reply files that no job in the store at path still needs, as one
-// commit on top of the replies branch. It never forces the ref and never writes
+// Clean removes reply files, and older reply lines, that no job in the store at
+// path still needs, as one commit on top of the replies branch. It never forces the ref and never writes
 // local state. With dryRun it only reads.
 func Clean(ctx context.Context, gh GitHub, path, repo string, dryRun bool) (CleanResult, error) {
 	for attempt := 1; ; attempt++ {
@@ -61,7 +65,7 @@ func Clean(ctx context.Context, gh GitHub, path, repo string, dryRun bool) (Clea
 }
 
 func clean(ctx context.Context, gh GitHub, path, repo string, dryRun bool) (CleanResult, error) {
-	result := CleanResult{Repo: repo, Status: "nothing_to_remove", DryRun: dryRun, Removed: []CleanFile{}, Kept: []CleanFile{}}
+	result := CleanResult{Repo: repo, Status: "nothing_to_remove", DryRun: dryRun, Removed: []CleanFile{}, Rewritten: []CleanFile{}, Kept: []CleanFile{}}
 	base := "/repos/" + repo + "/git/"
 	resp, err := gh.Do(ctx, "GET", base+"ref/heads/replies", "", nil)
 	if err != nil {
@@ -113,6 +117,8 @@ func clean(ctx context.Context, gh GitHub, path, repo string, dryRun bool) (Clea
 	}
 
 	files, examined := 0, 0
+	// content holds the new text of each rewritten file.
+	content := map[string]string{}
 	for _, entry := range tree.Tree {
 		if entry.Type == "tree" {
 			continue
@@ -138,10 +144,14 @@ func clean(ctx context.Context, gh GitHub, path, repo string, dryRun bool) (Clea
 		} else if err != nil {
 			return result, err
 		}
-		if reason, remove := judge(&store, repo, data); remove {
-			result.Removed = append(result.Removed, CleanFile{entry.Path, reason})
-		} else {
-			keep(reason)
+		switch v := judge(&store, repo, data); v.action {
+		case deleteFile:
+			result.Removed = append(result.Removed, CleanFile{entry.Path, v.reason})
+		case rewriteFile:
+			result.Rewritten = append(result.Rewritten, CleanFile{entry.Path, v.reason})
+			content[entry.Path] = v.content
+		default:
+			keep(v.reason)
 		}
 	}
 	// GitHub does not take a commit with an empty tree through this API.
@@ -149,7 +159,7 @@ func clean(ctx context.Context, gh GitHub, path, repo string, dryRun bool) (Clea
 		result.Kept = append(result.Kept, CleanFile{result.Removed[n-1].Path, "removing it would leave the branch empty"})
 		result.Removed = result.Removed[:n-1]
 	}
-	if len(result.Removed) == 0 {
+	if len(result.Removed)+len(result.Rewritten) == 0 {
 		return result, nil
 	}
 	if dryRun {
@@ -157,16 +167,19 @@ func clean(ctx context.Context, gh GitHub, path, repo string, dryRun bool) (Clea
 		return result, nil
 	}
 
-	entries := make([]map[string]any, len(result.Removed))
-	for i, f := range result.Removed {
+	var entries []map[string]any
+	for _, f := range result.Removed {
 		// A null sha deletes the path from base_tree.
-		entries[i] = map[string]any{"path": f.Path, "mode": "100644", "type": "blob", "sha": nil}
+		entries = append(entries, map[string]any{"path": f.Path, "mode": "100644", "type": "blob", "sha": nil})
+	}
+	for _, f := range result.Rewritten {
+		entries = append(entries, map[string]any{"path": f.Path, "mode": "100644", "type": "blob", "content": content[f.Path]})
 	}
 	newTree, err := createObject(ctx, gh, base+"trees", map[string]any{"base_tree": commit.Tree.SHA, "tree": entries})
 	if err != nil {
 		return result, err
 	}
-	next, err := createObject(ctx, gh, base+"commits", map[string]any{"message": fmt.Sprintf("sb-cloud: clean %d reply files", len(entries)), "tree": newTree, "parents": []string{tip}})
+	next, err := createObject(ctx, gh, base+"commits", map[string]any{"message": fmt.Sprintf("sb-cloud: clean reply files (%d deleted, %d rewritten)", len(result.Removed), len(result.Rewritten)), "tree": newTree, "parents": []string{tip}})
 	if err != nil {
 		return result, err
 	}
@@ -224,23 +237,42 @@ func readBlob(ctx context.Context, gh GitHub, path string) ([]byte, error) {
 	return data, nil
 }
 
-// judge says whether a reply file can go. It can only when every line in it
-// belongs to a finished local job of repo and is stored in that job, and it
-// holds nothing of that job's latest reply.
-func judge(s *Store, repo string, data []byte) (reason string, remove bool) {
+type action int
+
+const (
+	keepFile action = iota
+	deleteFile
+	rewriteFile
+)
+
+// verdict is what judge decided for one reply file.
+type verdict struct {
+	action  action
+	reason  string
+	content string // the new text, for rewriteFile
+}
+
+// judge says what can happen to a reply file. Nothing can unless every line in
+// it belongs to a finished local job of repo and is stored in that job. It is
+// then deleted when it holds nothing of a latest reply, and otherwise cut to the
+// latest reply of each job. Dropped lines are not needed to link a hook session:
+// poll saved that link in the job when it stored them.
+func judge(s *Store, repo string, data []byte) verdict {
+	keep := func(reason string) verdict { return verdict{action: keepFile, reason: reason} }
 	var records []hookRecord
+	var lines [][]byte
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
 		parsed := parseRecords(line)
 		if len(parsed) != 1 {
-			return "holds a line sb does not recognise", false
+			return keep("holds a line sb does not recognise")
 		}
-		records = append(records, parsed[0])
+		records, lines = append(records, parsed[0]), append(lines, line)
 	}
 	if len(records) == 0 {
-		return "holds no reply records", false
+		return keep("holds no reply records")
 	}
 	owners := make([]*Job, len(records))
 	for i, r := range records {
@@ -255,7 +287,7 @@ func judge(s *Store, repo string, data []byte) (reason string, remove bool) {
 			}
 		}
 		if len(match) != 1 {
-			return "not only from local sb cloud jobs", false
+			return keep("not only from local sb cloud jobs")
 		}
 		owners[i] = match[0]
 	}
@@ -263,20 +295,57 @@ func judge(s *Store, repo string, data []byte) (reason string, remove bool) {
 	for _, j := range owners {
 		// A turn reserved by a send of unknown outcome may still be answered.
 		if j.State != "ok" || !j.Replied(j.Turn) || j.NextTurn > j.Turn+1 {
-			return "job " + j.ID + " is not finished", false
-		}
-	}
-	for i, r := range records {
-		if latestReply(owners[i], r) {
-			return "holds the latest reply of job " + owners[i].ID, false
+			return keep("job " + j.ID + " is not finished")
 		}
 	}
 	for i, r := range records {
 		if !stored(owners[i], r) {
-			return "holds replies not stored locally (job " + owners[i].ID + "); run sb cloud poll", false
+			return keep("holds replies not stored locally (job " + owners[i].ID + "); run sb cloud poll")
 		}
 	}
-	return "superseded: all its replies are stored locally, and newer ones are elsewhere", true
+	// Per job, the newest of its latest replies here, and the newest of those
+	// answering its latest turn: they differ only if replies arrived out of order.
+	newest, answer := map[*Job]int{}, map[*Job]int{}
+	var ids []string
+	latest := func(m map[*Job]int, i int) {
+		if k, ok := m[owners[i]]; !ok || !before(records[i].Timestamp, records[k].Timestamp) {
+			m[owners[i]] = i
+		}
+	}
+	for i, r := range records {
+		j := owners[i]
+		if !latestReply(j, r) {
+			continue
+		}
+		if _, ok := newest[j]; !ok {
+			ids = append(ids, j.ID)
+		}
+		latest(newest, i)
+		if r.Token != "" && r.Turn >= j.Turn {
+			latest(answer, i)
+		}
+	}
+	if len(newest) == 0 {
+		return verdict{action: deleteFile, reason: "superseded: all its replies are stored locally, and newer ones are elsewhere"}
+	}
+	var out bytes.Buffer
+	dropped := 0
+	for i, line := range lines {
+		j := owners[i]
+		n, isNewest := newest[j]
+		a, isAnswer := answer[j]
+		if isNewest && n == i || isAnswer && a == i {
+			out.Write(line)
+			out.WriteByte('\n') // the hook appends the next turn here
+		} else {
+			dropped++
+		}
+	}
+	owned := "job " + strings.Join(ids, ", ")
+	if dropped == 0 {
+		return keep("holds only the latest reply of " + owned)
+	}
+	return verdict{action: rewriteFile, content: out.String(), reason: fmt.Sprintf("drops %d older lines stored locally, keeps the latest reply of %s", dropped, owned)}
 }
 
 // latestReply reports whether r answers the job's latest turn or is as new as

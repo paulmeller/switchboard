@@ -53,7 +53,7 @@ type CloudCmd struct {
 	Clean struct {
 		CWD  string `name:"cwd" help:"Directory inside the git repository (default: current)."`
 		Repo string `help:"GitHub OWNER/NAME (default: from the origin remote)."`
-	} `cmd:"" help:"Remove old reply files from the replies branch. Cloud sessions are not archived or deleted."`
+	} `cmd:"" help:"Prune old replies from the replies branch, keeping each job's latest. Cloud sessions are not archived or deleted."`
 	Setup struct {
 		CWD              string `name:"cwd" help:"Directory inside the git repository (default: current)."`
 		Repo             string `help:"GitHub OWNER/NAME (default: from the origin remote)."`
@@ -833,13 +833,16 @@ func (a *App) cloudClean(c CLI) int {
 	if err != nil {
 		return a.fail(1, err.Error())
 	}
-	verb := "removed"
+	verb, rewrote := "removed", "rewritten"
 	if c.DryRun {
-		verb = "would_remove"
+		verb, rewrote = "would_remove", "would_rewrite"
 	}
 	lines := []string{}
 	for _, f := range result.Removed {
 		lines = append(lines, verb+"\t"+terminalSafe(f.Path)+"\t"+f.Reason)
+	}
+	for _, f := range result.Rewritten {
+		lines = append(lines, rewrote+"\t"+terminalSafe(f.Path)+"\t"+f.Reason)
 	}
 	for _, f := range result.Kept {
 		lines = append(lines, "kept\t"+terminalSafe(f.Path)+"\t"+f.Reason)
@@ -848,7 +851,7 @@ func (a *App) cloudClean(c CLI) int {
 	case "no_branch":
 		lines = append(lines, "nothing to remove: there is no replies branch")
 	case "nothing_to_remove":
-		lines = append(lines, "nothing to remove: no reply file is safe to delete")
+		lines = append(lines, "nothing to remove: no reply file is safe to delete or rewrite")
 	}
 	lines = append(lines, cloudSessionsNote)
 	return a.emit(c, struct {
@@ -888,7 +891,7 @@ func cloudContract() map[string]any {
 		},
 		"job":          job,
 		"session_name": "sb cloud claude passes --name 'sb: <first non-empty prompt line>' (at most 200 characters)",
-		"clean":        map[string]any{"fields": []string{"repo", "status", "dry_run", "removed", "kept", "commit", "note"}, "file_fields": []string{"path", "reason"}, "status": []string{"removed", "would_remove", "nothing_to_remove", "no_branch"}, "sessions": cloudSessionsNote},
+		"clean":        map[string]any{"fields": []string{"repo", "status", "dry_run", "removed", "rewritten", "kept", "commit", "note"}, "file_fields": []string{"path", "reason"}, "status": []string{"removed", "would_remove", "nothing_to_remove", "no_branch"}, "sessions": cloudSessionsNote},
 		"states":       []string{"running", "ok"},
 		"reply":        []string{"turn", "hook_event_name", "timestamp", "message"},
 		"poll":         map[string]any{"fields": []string{"repos", "jobs"}, "repo_fields": []string{"repo", "status", "new_replies", "skipped"}, "skipped_fields": []string{"path", "size"}, "status": []string{"updated", "not_modified", "no_branch", "error", "incomplete"}},

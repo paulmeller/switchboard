@@ -636,17 +636,21 @@ account is eligible.
   The name is `sb: ` plus the first non-empty prompt line, trimmed, without
   control characters or job markers (the repository name if none is left), at
   most 200 characters. Dry runs show a placeholder for the line.
-- `clean` removes reply files from `replies`: only those whose every line is a
+- `clean` prunes `replies`. A file is touched only if every line in it is a
   stored reply of a finished local job (latest turn answered, no send pending
-  with unknown outcome) and which hold nothing of its latest turn or latest
-  reply. All other files are kept, and the branch is never emptied; with one file
-  per session there is usually nothing to remove (exit 0). It commits on the
-  current tip through the Git data API and updates the ref with `force: false`,
-  replanning on rejection (three attempts). It touches no other ref and no local
-  state. `--dry-run` only reads. Output (`repo`, `status`, `dry_run`, `removed`,
-  `kept`, `commit`, `note`) gives a reason per file. Cloud sessions are never
-  archived or deleted: there is no documented CLI way, so it is done by hand in
-  the Claude app.
+  with unknown outcome). With nothing of any job's latest turn or latest reply it
+  is deleted. Otherwise it is rewritten to the latest `Stop` reply of each owning
+  job (both the newest and the latest turn's, if those differ), dropping older
+  and `SessionStart` lines, whose hook session link is already saved in the job;
+  kept lines are unchanged and newline-terminated, so the hook can append. A file
+  with nothing to drop, and all other files, are kept, and the branch is never
+  emptied. It makes one commit on the current tip through the Git data API and
+  updates the ref with `force: false`, replanning on rejection (three attempts).
+  It touches no other ref and no local state: the next poll reads the changed
+  blobs and finds no new reply. `--dry-run` only reads. Output (`repo`, `status`,
+  `dry_run`, `removed` for deleted files, `rewritten`, `kept`, `commit`, `note`)
+  gives a reason per file. Cloud sessions are never archived or deleted: there is
+  no documented CLI way, so it is done by hand in the Claude app.
 - `setup` installs and pushes the reply hook (current branch, or a temporary
   worktree for `--branch`/`--pr`) and optionally creates a push webhook whose
   secret is read from the environment and sent only in the request body. The
