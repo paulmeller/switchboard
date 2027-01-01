@@ -122,7 +122,7 @@ func TestClaudeLiveCache(t *testing.T) {
 	s.Env = []string{"KEEP=yes", "CLAUDE_CONFIG_DIR=/other", "CLAUDE_CODE_OAUTH_TOKEN=fixture", "ANTHROPIC_API_KEY=fixture", "CLAUDE_OAUTH_TOKEN_2=fixture"}
 	s.Runner = readFunc(func(_ context.Context, op Operation, env []string) ([]byte, error) {
 		calls++
-		want := []string{"KEEP=yes", "CLAUDE_CONFIG_DIR=" + filepath.Join(s.Home, ".local", "share", "claude-usage", "work")}
+		want := []string{"CLAUDE_CONFIG_DIR=" + filepath.Join(s.Home, ".local", "share", "claude-usage", "work"), "KEEP=yes", "SB_ACTIVE_ACCOUNT=claude/work"}
 		if op != ClaudeUsage || !reflect.DeepEqual(env, want) {
 			t.Fatal("operation/env", op)
 		}
