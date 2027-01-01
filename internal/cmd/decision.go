@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 
 	"switchboard/internal/config"
 	"switchboard/internal/decision"
+	"switchboard/internal/provider"
 )
 
 func (a *App) localReport(c CLI, name string) int {
@@ -48,14 +50,16 @@ func (a *App) localReport(c CLI, name string) int {
 	if !f.OK && f.Family == "" && f.Account == "" {
 		return a.fail(2, "feedback requires --ok, --family or --account")
 	}
-	if f.Family != "" && f.Family != "claude" && f.Family != "codex" && f.Family != "agy" && f.Family != "grok" {
+	var reg provider.Registry
+	if f.Family != "" || f.Account != "" {
+		if reg, err = a.registry(c); err != nil {
+			return a.fail(2, err.Error())
+		}
+	}
+	if f.Family != "" && !slices.ContainsFunc(reg, func(s provider.Spec) bool { return s.Tool == f.Family }) {
 		return a.fail(2, "invalid feedback family")
 	}
 	if f.Account != "" {
-		reg, err := a.registry(c)
-		if err != nil {
-			return a.fail(2, err.Error())
-		}
 		account, err := reg.Parse(f.Account)
 		if err != nil {
 			return a.fail(2, "invalid feedback account")
