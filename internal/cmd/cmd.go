@@ -45,6 +45,7 @@ type CLI struct {
 	Config             string `help:"Config TOML path." env:"SB_CONFIG"`
 	Account            string `help:"Hard pin tool/profile; for feedback, correct the account." env:"SB_ACCOUNT"`
 	StopAt             string `name:"stop-at" help:"Launches: skip accounts whose quota is unknown or at or above this percent (97 or 97%); exit 3 if none is left."`
+	Tier               string `placeholder:"TIER" help:"sb claude, codex, agy, run, exec and headless: route by job importance: top, critical, normal or chore. Picks the model and drops a tier when no account has room."`
 	Tag                string `help:"Launches: record this run's account, times and usage change under a tag (sb usage --by-tag)."`
 	NoModelCheck       bool   `help:"Launches: pass --model through without checking it against the account's model list."`
 	Claude             Launch `cmd:"" passthrough:"" help:"Balance Claude accounts and exec; optional profile pin."`
@@ -177,7 +178,7 @@ func normalize(args []string) []string {
 	known := map[string]bool{"help": true, "feedback": true, "tune": true, "classify": true, "run": true, "exec": true, "mcp": true, "acp": true, "status": true, "doctor": true, "usage": true, "pick": true, "models": true, "schema": true, "claude": true, "codex": true, "agy": true, "grok": true, "cooldown": true, "login": true, "statusline": true, "jobs": true, "rex": true, "headless": true, "council": true, "critic": true}
 	for i := 0; i < len(args); i++ {
 		v := args[i]
-		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" || v == "--stop-at" || v == "--tag" || v == "--client-request-id" || v == "--machine" {
+		if v == "--config" || v == "--account" || v == "--classifier-provider" || v == "--classifier-base-url" || v == "--classifier-model" || v == "--stop-at" || v == "--tag" || v == "--tier" || v == "--client-request-id" || v == "--machine" {
 			i++
 			continue
 		}
@@ -289,6 +290,9 @@ parsedVersion:
 	if msg := checkLaunchFlags(c, name); msg != "" {
 		return a.fail(2, msg)
 	}
+	if msg := tierFlag(c, name); msg != "" {
+		return a.fail(2, msg)
+	}
 	if name == "help" {
 		if c.Help.Agent {
 			if _, err := io.WriteString(a.Out, sbguide.Guide); err != nil {
@@ -303,7 +307,7 @@ parsedVersion:
 		return a.emit(c, map[string]any{"schema_version": 1, "commands": schemaNode(p.Model.Node), "exit_codes": map[string]int{"success": 0, "failure": 1, "invalid_input": 2, "no_eligible_account": 3}, "decision_log_contract": decisionContract(), "classification_contract": map[string]string{"id": "decision UUID when successfully logged; otherwise omitted", "family": "launchable tool family", "candidates": "normalized status, cooldown and usage account candidates; skipped (omitted unless set) says why a quota-pool or Codex primary rule excluded one; without [handoff] codex_account_hop a first Codex account that is cooled or exhausted excludes every Codex account, for new runs and handoff targets", "reason": "account selection explanation", "source": "jev|rules", "probability": "chosen family probability|null", "confidence": "Choice confidence|null", "difficulty": "0..2 when independently confident|null", "difficulty_confidence": "0..1|null", "jev": "raw normalized classification when valid", "why": "safe decision explanation"}, "usage_schema_version": 1, "usage_tool": "extensible string", "usage_contract": map[string]any{
 			"schema_version": 1, "row_count": "number of configured claude/codex/agy/grok accounts", "tool_accounts": "built-in claude/codex work/personal, implicit agy/personal and grok/cli, or configured per-tool entries in [[tool_accounts]]", "row_timeout": "usage 5s and routing 2s per row (5s under --stop-at); claude rows use 15s and agy rows 20s in both", "checked_at": "RFC3339 Australia/Sydney",
 			"burn": "binding-window percentage points per hour over the current cycle, with at least five minutes of samples in the last hour; stop is null if after reset", "entry_keys": map[string]string{"burn_pct_per_hour": "number|null", "burn_window": "weekly|five_hour|null", "reaches_stop_at": "RFC3339 Australia/Sydney|null", "tool": "extensible string", "profile": "string", "account": "string|null", "plan": "configured string|null", "login_ok": "boolean|null", "weekly_used_pct": "number 0..100|null", "weekly_resets_at": "RFC3339|null", "five_hour_used_pct": "number 0..100|null", "five_hour_resets_at": "RFC3339|null", "extra": "object", "source": "string|null", "error": "safe string|null", "blocked_reason": "out_of_credits|usage_limit|rate_limit|null; the source's own account state", "checked_at": "RFC3339 UTC read/fetch time; cache rows use cache read time; error rows use attempt time"}, "sources": "live read-only Codex RPC, Claude claude -p /usage --output-format json built-in slash command (cached claude_usage_cache_ttl, default 3m; fallback statusline snapshot then login only), Antigravity agy --output-format json --print /usage slash command, Grok agent stdio x.ai/billing (cached claude_usage_cache_ttl); unsupported quotas null", "all_source_failure_exit": 1, "partial_success_exit": 0,
-		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "guardrails_contract": guardrailsContract(), "jobs_contract": jobsContract(), "council_contract": councilContract(), "headless_contract": headlessContract(), "critic_contract": criticContract(), "handoff_contract": handoffContract(), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
+		}, "cooldown_contract": cooldownContract(), "status_contract": statusContract(), "guardrails_contract": guardrailsContract(), "jobs_contract": jobsContract(), "council_contract": councilContract(), "headless_contract": headlessContract(), "critic_contract": criticContract(), "handoff_contract": handoffContract(), "tier_contract": tierContract(config.TierModels()), "precedence": []string{"flags", "environment", "config", "defaults"}}, []string{"sb schema --json"})
 	}
 	if name == "acp" {
 		if c.DryRun {
@@ -504,13 +508,20 @@ parsedVersion:
 	if e != nil {
 		return a.fail(2, e.Error())
 	}
+	if name == "classify" {
+		conf.TierRouting = false // it reports the classifier, which tiers do not use
+	}
 	if headless {
 		if err := a.configureWebhook(&conf.Webhook, c.Exec.WebhookFlags); err != nil {
 			return a.fail(2, err.Error())
 		}
 	}
 	if c.ClientRequestID != nil && !c.DryRun {
-		return a.once(c, "exec", []string{c.Run.Task, conf.Pin}, func(app *App) int {
+		fields := []string{c.Run.Task, conf.Pin}
+		if c.Tier != "" {
+			fields = append(fields, "tier="+c.Tier)
+		}
+		return a.once(c, "exec", fields, func(app *App) int {
 			return app.route(c, conf, s, statePath, headless)
 		})
 	}
@@ -520,6 +531,17 @@ parsedVersion:
 func (a *App) route(c CLI, conf config.Config, s state.State, statePath string, headless bool) int {
 	background := context.Background()
 	conf.StopAt = stopAt(c)
+	families := config.TierTools
+	if conf.Pin != "" {
+		pinned, _ := conf.ParseAccount(conf.Pin)
+		families = []string{pinned.Tool}
+	}
+	job, refusal := a.tierJob(c, conf, families, nil)
+	if refusal != "" {
+		return a.fail(2, refusal)
+	}
+	conf.Tiered = job != nil
+	tier := tierPick{}
 	logged := false
 	defer func() {
 		if !logged {
@@ -544,12 +566,28 @@ func (a *App) route(c CLI, conf config.Config, s state.State, statePath string, 
 		if r.LoginOK == nil || !*r.LoginOK || !s.Eligible(pick, now) {
 			return a.fail(3, "pinned account signed out, unknown login or in cooldown")
 		}
-		if msg, unknown := a.stopAtPinned(c, conf, pick); msg != "" {
+		reason = "pinned account; usage selection bypassed"
+		if job != nil {
+			var code int
+			if tier, code = a.selectTier(c, conf, job, conf.Pin); code != 0 {
+				a.retryable = tier.unknown
+				return a.fail(code, tier.reason)
+			}
+		} else if msg, unknown := a.stopAtPinned(c, conf, pick); msg != "" {
 			a.retryable = unknown
 			return a.fail(3, msg)
 		}
 		candidates = append(candidates, picker.Candidate{Account: pick.ID(), Login: r.LoginOK, Chosen: true})
-		family, source, why, reason = pick.Tool, "rules", "explicit account pin", "pinned account; usage selection bypassed"
+		family, source, why = pick.Tool, "rules", "explicit account pin"
+	} else if job != nil {
+		var code int
+		if tier, code = a.selectTier(c, conf, job, ""); code != 0 {
+			// Only an explicit --stop-at leaves a cap for a request ID to retry under.
+			a.retryable = tier.unknown && conf.StopAt != nil
+			return a.fail(code, tier.reason)
+		}
+		pick, reason, candidates = tier.account, tier.reason, tier.candidates
+		family, why = pick.Tool, "tier "+tier.used
 	} else {
 		statuses := a.statuses(background, conf.Registry)
 		primary := conf.Registry.CodexPrimary()
@@ -670,8 +708,9 @@ func (a *App) route(c CLI, conf config.Config, s state.State, statePath string, 
 	if conf.Pin != "" {
 		d.Label = &decision.Label{Family: family, Account: pick.ID()}
 	}
+	tier.record(&d, job)
 	if c.DryRun {
-		if err := a.checkModel(c, conf, conf.Registry.Spec(pick), provider.TaskArgs(pick, c.Run.Task)); err != nil {
+		if err := a.checkModel(c, conf, conf.Registry.Spec(pick), jobArgs(conf.Registry.Spec(pick), provider.TaskArgs(pick, c.Run.Task), d)); err != nil {
 			return a.fail(2, err.Error())
 		}
 		if id := a.logDecision(c, conf, d); id != "" {
@@ -690,7 +729,7 @@ func (a *App) route(c CLI, conf config.Config, s state.State, statePath string, 
 	if confidence != nil {
 		confidenceText = fmt.Sprintf("%g", *confidence)
 	}
-	line := pick.ID() + "\t" + family + "\t" + source + "\t" + probabilityText + "\t" + confidenceText + "\t" + reason + "\t" + why
+	line := pick.ID() + "\t" + family + "\t" + source + "\t" + probabilityText + "\t" + confidenceText + "\t" + reason + "\t" + why + tier.describe(result, job)
 
 	if c.DryRun {
 		lines := []string{line}
@@ -721,7 +760,7 @@ func (a *App) route(c CLI, conf config.Config, s state.State, statePath string, 
 	}
 	fmt.Fprintln(a.Err, "sb: using "+line)
 	if headless {
-		return a.execWithHandoff(c, conf, d, order, pick, nil)
+		return a.execWithHandoff(c, conf, d, order, pick, nil, job)
 	}
 	run, err := a.launchAndLog(c, conf, d, conf.Registry.Spec(pick), provider.TaskArgs(pick, c.Run.Task), false)
 	if err != nil {

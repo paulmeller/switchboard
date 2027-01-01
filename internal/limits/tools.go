@@ -46,7 +46,7 @@ var (
 func claudeText(line string, now time.Time) match {
 	for _, re := range []*regexp.Regexp{claudeHit, claudeReached, claudeEpoch, claudeWillReset} {
 		if m := re.FindStringSubmatch(line); m != nil {
-			return match{kind: UsageLimit, reset: parseReset(m[1], now)}
+			return match{kind: UsageLimit, reset: parseReset(m[1], now), fable: strings.Contains(line, "hit your Fable limit")}
 		}
 	}
 	if m := claudeCredits.FindStringSubmatch(line); m != nil {

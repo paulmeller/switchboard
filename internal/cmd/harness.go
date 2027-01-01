@@ -36,6 +36,8 @@ func (a *App) headlessHarness(c CLI, accountFlag bool) int {
 	switch {
 	case h.Profile != "" || accountFlag:
 		return a.fail(2, "ACP harnesses have no accounts: drop the profile or --account")
+	case c.Tier != "":
+		return a.fail(2, "--tier is not supported for ACP harnesses; configure the model in the harness")
 	case h.Model != "":
 		return a.fail(2, "--model is not supported for ACP harnesses; configure the model in the harness")
 	case c.Tag != "":

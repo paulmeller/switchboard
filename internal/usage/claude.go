@@ -60,9 +60,9 @@ func (q claudeQuota) data() Data {
 		extra["five_hour_note"] = "no 5-hour limit (Ultra)"
 	}
 	if q.Fable != nil {
-		extra["fable_weekly_used_pct"] = q.Fable.Used
+		extra[fableUsed] = q.Fable.Used
 		if q.Fable.Reset != nil {
-			extra["fable_weekly_resets_at"] = *q.Fable.Reset
+			extra[fableReset] = *q.Fable.Reset
 		}
 	}
 	if len(q.ByModel) > 0 {

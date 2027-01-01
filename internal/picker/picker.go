@@ -4,6 +4,7 @@ package picker
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 	_ "time/tzdata"
@@ -30,6 +31,8 @@ type Candidate struct {
 	// Skipped explains exclusion from automatic selection by the quota-pool or
 	// Codex primary rules.
 	Skipped *string `json:"skipped,omitempty"`
+	// Pool names the weekly pool judged when it is not the account's main one.
+	Pool    string `json:"weekly_pool,omitempty"`
 	account provider.Account
 	reset   time.Time
 }
@@ -88,6 +91,20 @@ func holdCodex(reg provider.Registry, candidates []Candidate) {
 // codexHop lets another Codex account stand in for a limited primary. needKnown
 // (--stop-at) excludes accounts with neither usage window known.
 func Pick(reg provider.Registry, order []string, statuses []provider.Status, cooldown state.State, rows []usage.Row, cap, minHeadroom, windowHours float64, now time.Time, codexHop, needKnown bool) (provider.Account, string, []Candidate) {
+	groups := [][]string{}
+	for _, family := range order {
+		groups = append(groups, []string{family})
+	}
+	return pick(reg, groups, statuses, cooldown, rows, cap, minHeadroom, windowHours, now, codexHop, needKnown)
+}
+
+// PickAcross ranks the accounts of all families together instead of taking the
+// first family that has one. Accounts without known usage are excluded.
+func PickAcross(reg provider.Registry, families []string, statuses []provider.Status, cooldown state.State, rows []usage.Row, cap, minHeadroom, windowHours float64, now time.Time, codexHop bool) (provider.Account, string, []Candidate) {
+	return pick(reg, [][]string{families}, statuses, cooldown, rows, cap, minHeadroom, windowHours, now, codexHop, true)
+}
+
+func pick(reg provider.Registry, groups [][]string, statuses []provider.Status, cooldown state.State, rows []usage.Row, cap, minHeadroom, windowHours float64, now time.Time, codexHop, needKnown bool) (provider.Account, string, []Candidate) {
 	candidates := []Candidate{}
 	for _, spec := range reg {
 		a := spec.Account
@@ -150,10 +167,10 @@ func Pick(reg provider.Registry, order []string, statuses []provider.Status, coo
 		return c.Headroom != nil && *c.Headroom > 0 && !c.Exhausted && *c.Headroom >= minHeadroom &&
 			windowHours > 0 && c.reset.After(now) && c.reset.Sub(now).Hours() <= windowHours
 	}
-	for _, family := range order {
+	for _, families := range groups {
 		indexes := []int{}
 		for i, c := range candidates {
-			if c.account.Tool == family && c.Login != nil && *c.Login && !c.Cooldown && !c.Exhausted && c.Skipped == nil && (!needKnown || c.Headroom != nil) {
+			if slices.Contains(families, c.account.Tool) && c.Login != nil && *c.Login && !c.Cooldown && !c.Exhausted && c.Skipped == nil && (!needKnown || c.Headroom != nil) {
 				indexes = append(indexes, i)
 			}
 		}

@@ -20,6 +20,11 @@ harvest_min_headroom_pct = 10
 # Finite and >= 0; zero disables harvesting. Otherwise prefer most headroom.
 # Fully used accounts prefer soonest known binding reset; ties prefer work.
 harvest_window_hours = 6
+# Route launches without --tier as tier "normal" (see docs/routing.md). --tier works
+# either way; "top" is only used with an explicit --tier top.
+tier_routing = false
+# Unpinned tiered runs skip accounts at or above this, or with unknown usage.
+tier_stop_at_pct = 80
 usage_cache_ttl = "60s"
 # Per-account cache of live `claude -p /usage` results; "0s" disables it.
 claude_usage_cache_ttl = "3m"
@@ -31,6 +36,12 @@ difficulty_floor = 0.5
 # Legacy confidence maps to account_floor only if account_floor is omitted.
 # Explicit account_floor wins; omitting both now defaults to 0.5, formerly 0.8.
 # confidence = 0.8
+
+# Replace single tier models; "" takes the tool out of the tier.
+# [tiers.critical]
+# claude = "claude-opus-5-5"
+# codex = "gpt-6.2-sol"
+# agy = "gemini-4-neon-high"
 
 [[rules]]
 contains = "design"

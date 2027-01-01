@@ -7,7 +7,8 @@
 1. **Choose a family.** A pin wins. Otherwise your `[[rules]]` (substring
    matches) and `default` decide; the default is `codex`. An optional external
    classifier can choose instead if you give it a key. `sb` does not otherwise
-   judge which model suits a task.
+   judge which model suits a task; you can say how important it is with
+   [`--tier`](#tiers---tier).
 2. **Choose an account** in that family by remaining quota (see below). If none is
    eligible, fall back to another family (Claude, then Codex). Antigravity is
    used only when selected. Grok is treated as metered and needs to be selected
@@ -77,6 +78,81 @@ codex/personal	codex	rules	null	null	expiring soon: resets 14:31 AEDT, 40% left	
 `codex/personal` wins although `codex/work` has more left, because its weekly
 quota resets within a few hours and would otherwise go unused. A dry run also
 lists every candidate, which is omitted here.
+
+## Tiers: `--tier`
+
+Give a job an importance and `sb` picks the model as well as the account:
+
+```sh
+sb --tier critical exec 'fix the payment bug'
+sb --tier chore headless codex --prompt-file brief.md
+sb --dry-run --tier critical run 'fix the payment bug'   # show the choice only
+```
+
+| Tier | Claude | Codex | Antigravity |
+| --- | --- | --- | --- |
+| `top` | `claude-fable-5-2` | `gpt-6.3-astra` | - |
+| `critical` | `claude-opus-5-5` | `gpt-6.2-sol` | `gemini-4-neon-high` |
+| `normal` (default) | `claude-sonnet-5-5` | `gpt-6.1-terra` | `gemini-helium-high` |
+| `chore` | `claude-haiku-5-5` | `gpt-6-luna` | - |
+
+**Turning it on.** Without `--tier`, launches behave as before: no model is added
+and the 95% cap applies. To route every launch by tier, set this in the config;
+jobs without `--tier` are then `normal`:
+
+```toml
+tier_routing = true
+tier_stop_at_pct = 80       # default
+
+[tiers.critical]            # optional; replaces single entries of the table
+codex = "gpt-6.2-sol"
+agy = ""                    # empty: no Antigravity in this tier
+```
+
+The built-in table is `tierModels` in `internal/config/tiers.go`.
+
+**How it chooses**
+
+- `sb run`, `sb exec` and bare tasks compare the accounts of every tool in the
+  tier together. `[[rules]]`, `default` and the classifier are not used, so no
+  task text goes to a classifier. `sb claude|codex|agy` and `sb headless <tool>`
+  stay within that tool. Grok is in no tier.
+- Quota about to reset goes first, then the most headroom, as
+  [above](#quota-defaults-and-an-example). The Codex primary rule, quota pools
+  and cooldowns still apply.
+- Accounts at 80% or more, or with unknown usage, are skipped. An explicit
+  `--stop-at` replaces the 80%.
+- **Downgrades:** if no account in the tier is eligible, the job drops one tier
+  (top, critical, normal, chore) and says so on stderr. It never moves up, and
+  `top` is used only when you pass `--tier top`. Nothing left at `chore` exits `3`.
+  A handoff after a limit follows the same rule, starting from the tier in use.
+- **Pins** keep their account, and the tier picks its model. The 80% cut does not
+  apply to a pin; an explicit `--stop-at` does, and can lower the tier.
+- **Your own `--model` wins.** It is never replaced or downgraded, but the 80%
+  cut still applies. The same goes for a Codex `--profile`, `--oss` or
+  `model_provider`. A model in an account's `default_args` is replaced.
+
+**The Fable pool.** Claude Fable has its own weekly quota. At `top`, a Claude
+account is judged on its Fable week; in the other tiers, on the all-models week.
+Neither hides the other. The 5-hour window counts for both. If the Fable week
+can't be read, Claude is skipped at `top`. When a tiered run hits a Fable limit,
+`sb` sets no cooldown, so the account's other models stay usable. Any other limit
+still cools the whole account, including its Fable quota.
+
+**Seeing the choice.** A dry run prints the account, then `tier=` (requested),
+`tier_used=` and `model=`; `--json` has `tier`, `tier_used`, `model` and
+`downgrades`. `tier_used` is null when you named the model. To see a downgrade
+without waiting for a real limit, from a checkout of this repo:
+
+```console
+$ sb --config docs/examples/tier-downgrade.toml --no-log --dry-run --tier critical claude work
+sb: tier critical: no model for claude; downgraded to normal
+claude/work	pinned account; usage selection bypassed	tier=critical	tier_used=normal	model=claude-sonnet-5-5
+```
+
+`--tier` does not apply to `council`, `critic`, `classify`, `pick` or ACP
+harnesses. MCP `sb_exec` and `sb acp` cannot pass it, but with
+`tier_routing = true` their jobs run as `normal`.
 
 ## Guardrails: `--stop-at`, `--tag`, `--watch`
 

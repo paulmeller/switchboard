@@ -45,8 +45,9 @@ window; else the configured default. At most 720h, and an automatic cooldown nev
 shortens an existing one.
 
 A limit on one model (for example an Opus or Fable weekly limit) cools down the
-whole account, because `sb` does not choose models. Clear it if you want to keep
-using another model.
+whole account. Clear it if you want to keep using another model. The exception is
+a Fable limit in a run [routed by tier](routing.md#tiers---tier), which sets no
+cooldown.
 
 ```toml
 [cooldown]

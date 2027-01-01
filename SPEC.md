@@ -347,6 +347,50 @@ incomplete lists and failed reads warn and pass it through. Live lists are cache
 for an hour and re-read before any refusal. No check for Codex `--oss`,
 `--local-provider`, `--profile` or `-c model_provider=`.
 
+## Tier routing
+
+`--tier top|critical|normal|chore` is an sb flag for claude, codex, agy, run (and
+bare tasks), exec and headless. Elsewhere, with grok or an ACP harness, with a
+tool subcommand that runs no model, or with another value it is exit 2 before
+anything happens. Without it a run is unchanged unless `tier_routing = true`
+(default false), which routes launches (including those of MCP sb_exec and sb acp)
+as `normal`, except grok, management subcommands, informational calls and classify. `top` is entered only by an
+explicit `--tier top`.
+
+The tier/tool/model table is `tierModels` in internal/config/tiers.go (also in
+`sb schema --json`, `tier_contract`); `[tiers.<tier>]` replaces single entries and
+"" removes the tool. Unknown tiers, tools or malformed IDs fail Load, exit 2.
+
+Unpinned: every account of a tool with a model in the tier is ranked together by
+the usual harvest/headroom rule; the login, cooldown, quota pool and Codex primary
+rules apply; rules, default and classifier do not (source is "rules"). Accounts
+whose configured `models` lack the tier's model are skipped. The cap is
+`tier_stop_at_pct` (default 80, above 0 and at most 100) with `--stop-at`
+semantics, including unknown usage; an explicit `--stop-at` wins. No eligible
+account moves the run down one tier, with a stderr line each time; never up.
+Chore exhausted is exit 3. Family and headless runs stay in their tool. Failover
+and handoff select again from the tier in use, downwards.
+
+Pinned: the account is kept and only the model chosen. Only an explicit
+`--stop-at` is applied, and may lower the tier.
+
+A model in the user's argv (or a Codex profile, `--oss` or model_provider) is
+kept, with tier_used null and no downgrade. The cap still applies, on that model's
+pool. Otherwise the model is added to the child's argv, replacing one in
+`default_args`, and goes through the usual model check.
+
+Fable: a Claude Fable model is judged on `extra.fable_weekly_*` plus the shared
+five-hour window; an unread Fable week is unknown usage. Other Claude models use
+the all-models week. In a tiered run Claude's "hit your Fable limit" sets no
+cooldown and excludes only Fable on that account for the rest of the job. All
+other limits cool the whole account.
+
+Dry-run JSON adds tier, tier_used (null for a named model), model and downgrades;
+plain output appends `tier=`, `tier_used=` and `model=`. Candidates judged on the
+Fable week have weekly_pool "fable". Decision records add tier, tier_used and
+model (omitted when empty). `--tier` is part of the request ID fingerprint when
+given.
+
 ## Mid-task handoff
 
 Applies only to `sb exec` (hence MCP `sb_exec`). A run that ends on a limit as

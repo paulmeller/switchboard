@@ -1,0 +1,7 @@
+# Forces a tier downgrade without waiting for real limits: critical has no
+# models here, so a critical job drops to normal. Launches nothing with --dry-run.
+#   sb --config docs/examples/tier-downgrade.toml --no-log --dry-run --tier critical claude work
+[tiers.critical]
+claude = ""
+codex = ""
+agy = ""

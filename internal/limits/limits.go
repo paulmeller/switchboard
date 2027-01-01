@@ -39,6 +39,8 @@ type Hit struct {
 	Kind    string
 	ResetAt *time.Time
 	Source  string // fixed label such as "claude output"
+	// Fable marks Claude's own message for its separate Fable limit.
+	Fable bool
 }
 
 const (
@@ -87,12 +89,13 @@ func Detect(tool string, tail []byte, exitCode int, now time.Time) (Hit, bool) {
 	if best.reset != nil && !best.reset.After(now) {
 		best.reset = nil
 	}
-	return Hit{Kind: best.kind, ResetAt: best.reset, Source: tool + " output"}, true
+	return Hit{Kind: best.kind, ResetAt: best.reset, Source: tool + " output", Fable: best.fable}, true
 }
 
 type match struct {
 	kind  string
 	reset *time.Time
+	fable bool
 	// eventReset is a structured reset time that completes another line's hit.
 	eventReset *time.Time
 }

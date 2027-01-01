@@ -131,12 +131,17 @@ for new runs or handoffs. Setting it to true allows that; pins are unaffected.
 Guardrails (sb flags go before a family name):
 
 ```sh
+sb --tier critical exec 'task'  # top|critical|normal|chore: picks model and account
 sb --stop-at 97 exec 'task'     # skip accounts at 97%+ or unknown; exit 3 if none
 sb --tag review-42 exec 'task'  # record per-account usage change for this tag
 sb usage --by-tag --json        # per-tag totals (local state only)
 sb models codex work --json     # supported models and where the list came from
 sb usage --watch --interval 5m --alert-at 90
 ```
+
+`--tier` uses accounts under 80% with known usage and drops a tier when none is
+left, which it reports on stderr (`downgraded to`). Use `--tier top` only when the
+user asks for it. Add `--dry-run` to see the account, tier and model first.
 
 `--stop-at` never launches on unknown usage (neither the weekly nor the 5-hour
 window known): the account is skipped, or refused (exit 3) if pinned. Usage reads
