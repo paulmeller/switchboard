@@ -21,6 +21,8 @@ type cachedRow struct {
 	Five        *float64  `json:"five_hour_used_pct"`
 	FiveReset   *string   `json:"five_hour_resets_at"`
 	Blocked     *string   `json:"blocked_reason,omitempty"`
+	Fable       *float64  `json:"fable_weekly_used_pct,omitempty"`
+	FableReset  *string   `json:"fable_weekly_resets_at,omitempty"`
 }
 
 // Cached collects only needed rows. Failed fetches may use entries up to TTL+5m old.
@@ -50,6 +52,7 @@ func Cached(ctx context.Context, source usage.Source, path string, rows []usage.
 			r.FiveHourUsedPct = e.Five
 			r.FiveHourResetsAt = e.FiveReset
 			r.BlockedReason = e.Blocked
+			r.SetFable(e.Fable, e.FableReset)
 			r.CheckedAt = e.At.UTC().Format(time.RFC3339)
 			return r
 		}
@@ -66,7 +69,8 @@ func Cached(ctx context.Context, source usage.Source, path string, rows []usage.
 		out = append(out, fetched)
 		if code == 0 {
 			live = append(live, fetched)
-			e := cachedRow{r.Tool, r.Profile, now, fetched.WeeklyUsedPct, fetched.WeeklyResetsAt, fetched.FiveHourUsedPct, fetched.FiveHourResetsAt, fetched.BlockedReason}
+			fable, fableReset := fetched.Fable()
+			e := cachedRow{r.Tool, r.Profile, now, fetched.WeeklyUsedPct, fetched.WeeklyResetsAt, fetched.FiveHourUsedPct, fetched.FiveHourResetsAt, fetched.BlockedReason, fable, fableReset}
 			if old != nil {
 				*old = e
 			} else {
@@ -100,12 +104,12 @@ func Fresh(path, tool, profile string, ttl time.Duration, now time.Time) (usage.
 }
 
 func validCache(e cachedRow) bool {
-	for _, v := range []*float64{e.Weekly, e.Five} {
+	for _, v := range []*float64{e.Weekly, e.Five, e.Fable} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 || *v > 100) {
 			return false
 		}
 	}
-	for _, v := range []*string{e.WeeklyReset, e.FiveReset} {
+	for _, v := range []*string{e.WeeklyReset, e.FiveReset, e.FableReset} {
 		if v != nil {
 			if _, err := time.Parse(time.RFC3339, *v); err != nil {
 				return false

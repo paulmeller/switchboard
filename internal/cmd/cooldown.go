@@ -37,6 +37,8 @@ func (a *App) terminal() bool {
 type limitHit struct {
 	kind  string
 	reset time.Time
+	// fable marks a limit on Claude's separate Fable pool only.
+	fable bool
 }
 
 // runResult is one finished launch. stdout is the in-memory tail of a captured
@@ -115,6 +117,16 @@ func (a *App) autoCooldown(conf config.Config, spec provider.Spec, hit limits.Hi
 	var until time.Time
 	source := hit.Source
 	kind := hit.Kind
+	if conf.Tiered && found && hit.Fable {
+		// A cooldown covers the whole account and would hide its other models. The
+		// Fable pool needs none: top is only used on a known reading below the cap.
+		limit := &limitHit{kind: kind, fable: true}
+		if hit.ResetAt != nil {
+			limit.reset = hit.ResetAt.Round(0).UTC()
+		}
+		a.diagnostic(spec.ID() + " hit its Fable limit; no cooldown set, other Claude models stay available")
+		return limit
+	}
 	if found && hit.ResetAt != nil {
 		until = *hit.ResetAt
 	} else {

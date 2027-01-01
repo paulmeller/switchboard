@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -33,8 +34,9 @@ type handoffStep struct {
 // execWithHandoff runs a headless job and, while the running account hits a
 // limit, continues it on the next eligible one. The exit status is always the
 // last child's. h is nil for sb exec; for sb headless it supplies the prompt and
-// per-tool argv, and keeps the job within its family.
-func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, order []string, pick provider.Account, h *headlessJob) (code int) {
+// per-tool argv, and keeps the job within its family. tiered is nil unless the
+// job is routed by tier; it then may also move down a tier.
+func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, order []string, pick provider.Account, h *headlessJob, tiered *tierJob) (code int) {
 	// An interrupt or termination of sb ends the job; it must not start another.
 	parent := context.Background()
 	if a.acpContext != nil {
@@ -64,7 +66,6 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 		defer a.track(c, conf.Webhook, app.childDir, &code, &last)()
 	}
 	for n := 0; ; n++ {
-		tried[pick.ID()] = true
 		args := provider.HeadlessArgs(pick, prompt)
 		if h != nil {
 			args, app.In = h.command(pick.Tool, prompt)
@@ -101,6 +102,7 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			a.fail(run.code, fmt.Sprintf("handoff stopped: max_handoffs (%d) reached; exit status %d", max, run.code))
 			return run.code
 		}
+		markUsed(tried, pick.ID(), run)
 		codexLimited = codexLimited || pick.Tool == "codex"
 		codex := !codexLimited || conf.Handoff.CodexAccountHop
 		families := handoff.Families(order, pick.Tool, job, conf.AllowMeteredFallback, codex)
@@ -110,7 +112,19 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 				families = []string{job}
 			}
 		}
-		next, held, err := a.nextAccount(ctx, c, conf, families, tried)
+		var next provider.Account
+		var held bool
+		var tier tierPick
+		if tiered == nil {
+			next, held, err = a.nextAccount(ctx, c, conf, families, tried)
+		} else {
+			after := tiered.from(d)
+			if !codex {
+				after.families = slices.DeleteFunc(slices.Clone(after.families), func(f string) bool { return f == "codex" })
+			}
+			tier, err = a.nextTier(ctx, c, conf, after, tried)
+			next = tier.account
+		}
 		if ctx.Err() != nil {
 			return run.code
 		}
@@ -159,7 +173,11 @@ func (a *App) execWithHandoff(c CLI, conf config.Config, d decision.Decision, or
 			a.report.Handoffs = append(a.report.Handoffs, handoffStep{From: pick.ID(), To: next.ID(), Kind: run.limit.kind})
 		}
 		d = decision.Decision{Record: decision.Record{Family: next.Tool, Account: next.ID()}, ExplicitFamily: h != nil, Source: "rules", Reason: why}
+		tier.record(&d, tiered)
 		pick = next
+		if tiered != nil {
+			a.diagnostic("using " + pick.ID() + tier.using(tiered))
+		}
 		// The first run may have consumed part of stdin; later ones get none.
 		app.In = nil
 	}

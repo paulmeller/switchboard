@@ -48,6 +48,7 @@ The same flags work for every tool. `sb` starts the provider's own CLI with your
 - **Wake-ups instead of polling.** `sb` can call a webhook when a job finishes, fails or needs input.
 - **Safe retries.** Give an `sb exec` or `sb rex run` job a request ID and a retry returns the original result instead of running it twice.
 - **Work spread across accounts.** Add several accounts for the same provider and `sb` stripes jobs across them. It uses quota that's about to reset first, then the account with the most room left. If an account hits its limit mid-job, `sb` can continue the job on another one.
+- **Models by importance.** `--tier critical`, `normal` or `chore` picks a model to match the job, on the account with room, and drops a tier when none has any. `--tier top` is only ever used when you ask. Off by default; set `tier_routing = true` to use it for every launch. See [Tiers](docs/routing.md#tiers---tier).
 - **One binary, no desktop app.** Run it on your agent's own computer, or connect to it on your Mac over MCP.
 
 ## Grok Bot
@@ -93,7 +94,8 @@ named window in it, using a Rex server you provide.
 - **Usage reading can break.** It depends on CLI output and interfaces, such as
   the text of Claude's `/usage` and an undocumented Grok extension. A CLI release
   can change them. The same applies to recognising limit messages.
-- **Headroom is compared within a family,** not across all your accounts.
+- **Headroom is compared within a family,** not across all your accounts, unless
+  the job has a `--tier`.
 - **Handoff is not a resumed session.** The next CLI starts from a briefing.
 - **`sb headless` without `--yes` is not a guaranteed read-only mode.**
 - Reset times are shown in Australia/Sydney time.
@@ -131,7 +133,7 @@ named window in it, using a Rex server you provide.
 | Install, accounts, profiles, sign-in, default flags | [Setup](docs/setup.md) |
 | Grok Bot and its MCP connector | [Grok Bot guide](docs/grok-bot.md) |
 | `sb status`, `sb usage` and where the numbers come from | [Status and usage](docs/usage.md) |
-| How an account is chosen, rules, classifier, pins, `--stop-at`, `--tag`, `sb pick`, `sb models`, decision log | [Routing](docs/routing.md) |
+| How an account is chosen, rules, classifier, pins, `--tier`, `--stop-at`, `--tag`, `sb pick`, `sb models`, decision log | [Routing](docs/routing.md) |
 | Automatic cooldowns and mid-task handoff | [Cooldowns and handoff](docs/handoff.md) |
 | `sb headless`, `sb council`, `sb critic`, request IDs, exit codes | [Running jobs](docs/running.md) |
 | MCP server, ACP (Agent Client Protocol) agent, job history, webhooks, agent guide | [Integrations](docs/integrations.md) |

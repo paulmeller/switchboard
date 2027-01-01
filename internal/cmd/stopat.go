@@ -60,16 +60,29 @@ func (a *App) stopAtPinned(c CLI, conf config.Config, pick provider.Account) (ms
 	if conf.StopAt == nil {
 		return "", false
 	}
+	return stopAtRefusal(conf, pick, a.pinnedUsage(c, conf, pick))
+}
+
+// pinnedUsage reads the pinned account's usage; an unread row is all unknown.
+func (a *App) pinnedUsage(c CLI, conf config.Config, pick provider.Account) usage.Row {
 	yes := true
 	statuses := []provider.Status{{Account: pick, LoginOK: &yes}}
 	path := state.Path(a.Home, a.value("XDG_STATE_HOME"))
 	rows := a.selectionUsage(context.Background(), c, conf, statuses, state.State{}, path, time.Now())
-	used, known := 0.0, false
 	for _, row := range rows {
 		if row.Tool == pick.Tool && row.Profile == pick.Profile {
-			used, known = bindingUsed(row)
+			return row
 		}
 	}
+	return usage.Row{}
+}
+
+// stopAtRefusal applies --stop-at to one pinned account's reading.
+func stopAtRefusal(conf config.Config, pick provider.Account, row usage.Row) (msg string, unknown bool) {
+	if conf.StopAt == nil {
+		return "", false
+	}
+	used, known := bindingUsed(row)
 	switch {
 	case !known:
 		return fmt.Sprintf("--stop-at %g%%: pinned account %s: usage unknown", *conf.StopAt, pick.ID()), true

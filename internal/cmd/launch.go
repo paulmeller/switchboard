@@ -57,13 +57,18 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 	// Environment and TOML pins apply only to task routing.
 	conf.Pin = pin
 	conf.StopAt = stopAt(c)
+	job, refusal := a.tierJob(c, conf, []string{family}, argv)
+	if refusal != "" {
+		return a.fail(2, refusal)
+	}
+	conf.Tiered = job != nil
 	logged := false
 	defer func() {
 		if !logged {
 			a.logDecision(c, conf, decision.Decision{ExplicitFamily: true, Source: "rules", Reason: "routing failed before account selection"})
 		}
 	}()
-	pick, reason, code, err := a.selectFamily(c, conf, family, pin)
+	pick, reason, tier, code, err := a.selectJob(c, conf, family, pin, job)
 	if err != nil {
 		return a.fail(code, err.Error())
 	}
@@ -71,23 +76,23 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 	if pin != "" {
 		d.Label = &decision.Label{Family: family, Account: pick.ID()}
 	}
+	tier.record(&d, job)
 	logged = true
-	result := map[string]string{"tool": pick.Tool, "profile": pick.Profile, "reason": reason}
+	result := map[string]any{"tool": pick.Tool, "profile": pick.Profile, "reason": reason}
 	if c.DryRun {
-		if err := a.checkModel(c, conf, reg.Spec(pick), argv); err != nil {
+		if err := a.checkModel(c, conf, reg.Spec(pick), jobArgs(reg.Spec(pick), argv, d)); err != nil {
 			return a.fail(2, err.Error())
 		}
 		if id := a.logDecision(c, conf, d); id != "" {
 			result["id"] = id
 		}
-		return a.emit(c, result, []string{pick.ID() + "\t" + reason})
+		return a.emit(c, result, []string{pick.ID() + "\t" + reason + tier.describe(result, job)})
 	}
-	fmt.Fprintf(a.Err, "sb: using %s\n", pick.ID())
+	fmt.Fprintf(a.Err, "sb: using %s%s\n", pick.ID(), tier.using(job))
 	tried := map[string]bool{}
 	originalInput := a.In
 	defer func() { a.In = originalInput }()
 	for n := 0; ; n++ {
-		tried[pick.ID()] = true
 		if n > 0 {
 			a.In = nil
 		}
@@ -98,6 +103,7 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		if run.limit == nil || run.code == 0 || run.code >= 128 {
 			return run.code
 		}
+		markUsed(tried, pick.ID(), run)
 		if pin != "" {
 			fmt.Fprintf(a.Err, "sb: %s is pinned; not failing over (run without the pin to use another account)\n", pick.ID())
 			return run.code
@@ -119,7 +125,13 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 			fmt.Fprintln(a.Err, "sb: not retrying: the run already wrote output")
 			return run.code
 		}
-		next, _, err := a.nextAccount(context.Background(), c, conf, []string{family}, tried)
+		var next provider.Account
+		if job == nil {
+			next, _, err = a.nextAccount(context.Background(), c, conf, []string{family}, tried)
+		} else {
+			tier, err = a.nextTier(context.Background(), c, conf, job.from(d), tried)
+			next = tier.account
+		}
 		if err != nil || !next.Valid() {
 			fmt.Fprintf(a.Err, "sb: no eligible %s account to fail over to\n", family)
 			return run.code
@@ -127,7 +139,32 @@ func (a *App) launchFamily(c CLI, family string, accountFlag bool) int {
 		fmt.Fprintf(a.Err, "sb: handoff %d/%d %s -> %s (%s)\n", n+1, conf.Handoff.MaxHandoffs, pick.ID(), next.ID(), run.limit.kind)
 		pick = next
 		d = decision.Decision{Record: decision.Record{Family: family, Account: pick.ID()}, ExplicitFamily: true, Source: "rules", Reason: "retry after limit"}
+		tier.record(&d, job)
+		if job != nil {
+			a.diagnostic("using " + pick.ID() + tier.using(job))
+		}
 	}
+}
+
+// selectJob is selectFamily, or tier selection for a tiered job.
+func (a *App) selectJob(c CLI, conf config.Config, family, pin string, job *tierJob) (provider.Account, string, tierPick, int, error) {
+	if job == nil {
+		pick, reason, code, err := a.selectFamily(c, conf, family, pin)
+		return pick, reason, tierPick{}, code, err
+	}
+	t, code := a.selectTier(c, conf, job, pin)
+	if code != 0 {
+		return provider.Account{}, "", t, code, errors.New(t.reason)
+	}
+	return t.account, t.reason, t, 0, nil
+}
+
+// jobArgs is argv plus the model of the tier the decision used, if any.
+func jobArgs(spec provider.Spec, args []string, d decision.Decision) []string {
+	if d.TierUsed == "" || informational(args) {
+		return args
+	}
+	return withTierModel(spec, args, d.Model)
 }
 
 // selectFamily returns the pinned account, else the best eligible account of the
@@ -237,6 +274,7 @@ func (a *App) liveUsage(c CLI, conf config.Config) usage.Sources {
 }
 
 func (a *App) launchAndLog(c CLI, conf config.Config, d decision.Decision, spec provider.Spec, args []string, headless bool) (runResult, error) {
+	args = jobArgs(spec, args, d)
 	if err := a.checkModel(c, conf, spec, args); err != nil {
 		d.Reason = err.Error() + "; " + d.Reason
 		code := 2

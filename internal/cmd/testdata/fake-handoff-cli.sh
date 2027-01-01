@@ -12,6 +12,11 @@ printf '%s' "$2" >"$FAKE_RECORD/$name.prompt"
 if [ -n "$FAKE_CONSUME_STDIN" ]; then
  while IFS= read -r line || [ -n "$line" ]; do :; done
 fi
+# FAKE_FABLE_LIMITED accounts are out of Claude's Fable week only.
+case " $FAKE_FABLE_LIMITED |$*" in
+*" $SB_ACTIVE_ACCOUNT "*"|"*claude-fable*)
+	printf '%s\n' "You've hit your Fable limit · resets 3pm (Australia/Sydney)"; exit 1 ;;
+esac
 case " $FAKE_LIMITED " in
 *" $SB_ACTIVE_ACCOUNT "*)
 	[ -n "$FAKE_WORK" ] && printf '%s\n' "$FAKE_WORK"

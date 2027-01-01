@@ -141,13 +141,22 @@ func (a *App) headless(c CLI, accountFlag bool) int {
 	// Environment and TOML pins apply only to task routing.
 	conf.Pin = pin
 	conf.StopAt = stopAt(c)
+	var argv []string
+	if h.Model != "" {
+		argv = []string{"--model", h.Model}
+	}
+	tiered, refusal := a.tierJob(c, conf, []string{family}, argv)
+	if refusal != "" {
+		return a.fail(2, refusal)
+	}
+	conf.Tiered = tiered != nil
 	logged := false
 	defer func() {
 		if !logged {
 			a.logDecision(c, conf, decision.Decision{ExplicitFamily: true, Source: "rules", Reason: "routing failed before account selection"})
 		}
 	}()
-	pick, reason, code, err := a.selectFamily(c, conf, family, pin)
+	pick, reason, tier, code, err := a.selectJob(c, conf, family, pin, tiered)
 	if err != nil {
 		return a.fail(code, err.Error())
 	}
@@ -160,12 +169,13 @@ func (a *App) headless(c CLI, accountFlag bool) int {
 	if pin != "" {
 		d.Label = &decision.Label{Family: family, Account: pick.ID()}
 	}
+	tier.record(&d, tiered)
 	job := &headlessJob{options}
 	if c.DryRun {
-		return a.headlessDryRun(c, job, conf.Registry.Spec(pick), d, reason)
+		return a.headlessDryRun(c, job, conf.Registry.Spec(pick), d, tier, tiered)
 	}
-	a.diagnostic("using " + pick.ID())
-	return a.execWithHandoff(c, conf, d, []string{family}, pick, job)
+	a.diagnostic("using " + pick.ID() + tier.using(tiered))
+	return a.execWithHandoff(c, conf, d, []string{family}, pick, job, tiered)
 }
 
 // checkGitDir reports the run codex exec would refuse: outside a git repository
@@ -209,7 +219,7 @@ func shellQuote(s string) string {
 }
 
 // headlessDryRun prints the command that would run, never the prompt's text.
-func (a *App) headlessDryRun(c CLI, job *headlessJob, spec provider.Spec, d decision.Decision, reason string) int {
+func (a *App) headlessDryRun(c CLI, job *headlessJob, spec provider.Spec, d decision.Decision, tier tierPick, tiered *tierJob) int {
 	conf, err := a.loadConfig(c)
 	if err != nil {
 		return a.fail(2, err.Error())
@@ -218,6 +228,7 @@ func (a *App) headlessDryRun(c CLI, job *headlessJob, spec provider.Spec, d deci
 	_, via := provider.Headless(spec.Tool, options)
 	options.Prompt = "<prompt>"
 	args, _ := provider.Headless(spec.Tool, options)
+	args = jobArgs(spec, args, d)
 	if err := a.checkModel(c, conf, spec, args); err != nil {
 		return a.fail(2, err.Error())
 	}
@@ -238,11 +249,11 @@ func (a *App) headlessDryRun(c CLI, job *headlessJob, spec provider.Spec, d deci
 		}
 		line += " < " + source
 	}
-	result := map[string]any{"dry_run": true, "tool": spec.Tool, "profile": spec.Profile, "reason": reason, "cwd": options.CWD, "command": command, "prompt_via": via, "prompt_file": file, "approvals_bypassed": options.Yes}
+	result := map[string]any{"dry_run": true, "tool": spec.Tool, "profile": spec.Profile, "reason": d.Reason, "cwd": options.CWD, "command": command, "prompt_via": via, "prompt_file": file, "approvals_bypassed": options.Yes}
 	if id := a.logDecision(c, conf, d); id != "" {
 		result["id"] = id
 	}
-	return a.emit(c, result, []string{spec.ID() + "\t" + line})
+	return a.emit(c, result, []string{spec.ID() + "\t" + line + tier.describe(result, tiered)})
 }
 
 func headlessContract() map[string]any {

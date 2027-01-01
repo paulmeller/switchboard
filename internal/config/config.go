@@ -167,11 +167,19 @@ type Config struct {
 	Rules                 []Rule              `toml:"rules"`
 	ToolAccounts          []ToolAccount       `toml:"tool_accounts"`
 	ACPHarnesses          []ACPHarness        `toml:"acp_harnesses"`
+	// TierRouting applies tier routing to launches that pass no --tier.
+	TierRouting bool `toml:"tier_routing"`
+	// TierStopAtPct is the --stop-at a tiered, unpinned run gets by default.
+	TierStopAtPct float64 `toml:"tier_stop_at_pct"`
+	// Tiers maps tier to tool to model; Load merges it over the built-in table.
+	Tiers map[string]map[string]string `toml:"tiers"`
 	// Registry is derived from ToolAccounts: built-in Claude/Codex accounts,
 	// then configured Antigravity accounts or the implicit agy/personal.
 	Registry provider.Registry `toml:"-"`
 	// StopAt is the --stop-at threshold of this invocation, never from TOML.
 	StopAt *float64 `toml:"-"`
+	// Tiered says this invocation is routed by tier, never from TOML.
+	Tiered bool `toml:"-"`
 }
 
 // Cap is the usage percentage at which automatic selection drops an account:
@@ -338,7 +346,7 @@ func (c Config) ParseAccount(s string) (provider.Account, error) {
 }
 
 func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config, error) {
-	c := Config{Webhook: Webhook{SecretEnv: "SB_WEBHOOK_SECRET", Timeout: "5s"}, Handoff: Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h", OutOfCredits: "6h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", StatusCacheTTL: "2m", AccountFloor: 0.5, DifficultyFloor: 0.5}
+	c := Config{Webhook: Webhook{SecretEnv: "SB_WEBHOOK_SECRET", Timeout: "5s"}, Handoff: Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h", OutOfCredits: "6h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, TierStopAtPct: 80, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", StatusCacheTTL: "2m", AccountFloor: 0.5, DifficultyFloor: 0.5}
 	b, e := os.ReadFile(path)
 	if e == nil {
 		if toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c) != nil {
@@ -398,6 +406,9 @@ func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config
 		if override.Model != "" {
 			c.Classifier.Model = override.Model
 		}
+	}
+	if e = c.loadTiers(); e != nil {
+		return c, e
 	}
 	if e = validateHarnesses(c.ACPHarnesses); e != nil {
 		return c, e

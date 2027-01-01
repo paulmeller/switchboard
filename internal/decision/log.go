@@ -34,20 +34,25 @@ type Record struct {
 // Decision deliberately excludes candidates, environment and raw classifier data.
 type Decision struct {
 	Record
-	DryRun               bool      `json:"dry_run"`
-	ExplicitFamily       bool      `json:"explicit_family"`
-	Task                 *string   `json:"task"`
-	TaskSHA256           string    `json:"task_sha256"`
-	Source               string    `json:"source"`
-	Probability          *float64  `json:"probability"`
-	Confidence           *float64  `json:"confidence"`
-	Difficulty           *float64  `json:"difficulty"`
-	DifficultyConfidence *float64  `json:"difficulty_confidence"`
-	Reason               string    `json:"reason"`
-	Override             *Override `json:"override"`
-	Label                *Label    `json:"label,omitempty"`
-	ExitCode             *int      `json:"exit_code"`
-	DurationMS           *int64    `json:"duration_ms"`
+	DryRun               bool     `json:"dry_run"`
+	ExplicitFamily       bool     `json:"explicit_family"`
+	Task                 *string  `json:"task"`
+	TaskSHA256           string   `json:"task_sha256"`
+	Source               string   `json:"source"`
+	Probability          *float64 `json:"probability"`
+	Confidence           *float64 `json:"confidence"`
+	Difficulty           *float64 `json:"difficulty"`
+	DifficultyConfidence *float64 `json:"difficulty_confidence"`
+	Reason               string   `json:"reason"`
+	// Tier fields are set only for runs routed by tier. TierUsed is empty when
+	// the user named the model.
+	Tier       string    `json:"tier,omitempty"`
+	TierUsed   string    `json:"tier_used,omitempty"`
+	Model      string    `json:"model,omitempty"`
+	Override   *Override `json:"override"`
+	Label      *Label    `json:"label,omitempty"`
+	ExitCode   *int      `json:"exit_code"`
+	DurationMS *int64    `json:"duration_ms"`
 }
 
 // RexJob records one `sb rex run`. It never stores command text or arguments,
