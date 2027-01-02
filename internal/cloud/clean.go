@@ -301,8 +301,8 @@ func judge(s *Store, repo string, data []byte) verdict {
 		}
 		owners[i] = match[0]
 	}
-	// A turn reserved by a send of unknown outcome may still be answered.
-	finished := func(j *Job) bool { return j.State == "ok" && j.Replied(j.Turn) && j.NextTurn <= j.Turn+1 }
+	// A turn whose send has an unknown outcome may still be answered.
+	finished := func(j *Job) bool { return j.State == "ok" && !j.Unfinished() }
 	for i, r := range records {
 		if j := owners[i]; j != nil && finished(j) && !stored(j, r) {
 			return keep("holds replies not stored locally (job " + j.ID + "); run sb cloud poll")
@@ -387,6 +387,10 @@ func latestReply(j *Job, r hookRecord) bool {
 
 // stored reports whether the job holds r, as apply would have recorded it.
 func stored(j *Job, r hookRecord) bool {
+	// A prompt record carries nothing that needs keeping.
+	if r.Event == promptEvent {
+		return true
+	}
 	if r.Token == "" {
 		r.Turn = 0
 	}

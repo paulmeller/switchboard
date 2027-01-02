@@ -14,7 +14,10 @@ sb cloud setup --cwd ~/code/app --pr
 
 # 2. Start a job. Without a profile, the Claude account is balanced.
 sb cloud claude --cwd ~/code/app --prompt 'fix the flaky test' --wait
-sb cloud claude work --cwd ~/code/app --prompt-file task.md
+sb cloud claude work --cwd ~/code/app --prompt-file task.md \
+  --ticket INB-92 --wait-slot 30m
+sb cloud claude --cwd ~/code/app --prompt 'review PR 12' \
+  --ticket INB-92 --role review
 
 # 3. Send another turn of that job, then collect replies.
 sb cloud send <id> --prompt 'also add a regression test' --wait
@@ -34,73 +37,177 @@ ambiguous and lists them.
 The cloud session works from the repository on GitHub, so push what it needs,
 including the hook (merge the pull request from `--pr`), before starting it.
 
-`--dry-run` on `claude`, `send`, `session --reset`, `clean` and `setup` shows the account, repository,
-command and planned changes without launching or writing job state.
+`--dry-run` on `claude`, `send`, `close`, `session --reset`, `clean` and `setup`
+shows the account, repository, command and planned changes without launching or
+writing job state. It does not poll, so it judges the states sb already has.
 
-## One session per repository and account
+## The session pool
 
-`sb cloud claude` keeps one long-running cloud session for each repository and
-account, named `sb: OWNER/NAME`. The first job creates it (`claude --name …
---cloud`); later jobs are sent into it as follow-ups (`claude -p … --cloud
-<session-id>`). Each job still has its own id, token and turn numbers, so replies
-are matched and polled per job. Another account gets its own session, so with
-balancing you may have one per account. Follow-ups do not rename a session.
+sb keeps up to `pool_size` (3) long-running cloud sessions for each repository and
+account, named `sb: OWNER/NAME 1`, `2`, `3` by slot. A job goes into a **free**
+session (`claude -p … --cloud <session-id>`), the one used last first, because one
+that has been idle for long can be slow to start. With none free, sb creates one
+(`claude --name … --cloud`) if the pool has room. Otherwise the pool is full: sb
+creates and sends nothing and exits **4**.
 
-**Busy session.** A new job sent while an earlier one is unfinished is queued into
-the same session; `claude` queues the message and exits, and sb does not start a
-second session. Replies are labelled with the last job marker the reply hook saw.
-If Claude reads a queued message before finishing the current turn, that one
-reply may be filed under the newer job, marking it `ok` early and leaving the
-older job `running`. This has not been tested against a live session. Read the
-session if a reply looks wrong or a job seems stuck.
+A session is free only when nothing can be lost by reusing it:
 
-A new session is started only when:
+- no job in it is unfinished, so two jobs never share a session at once; and
+- its last turn reported a checkout with the head commit on a branch of `origin`,
+  no uncommitted files, no stash, no other local branch with unpushed commits and
+  no other worktree with uncommitted files or unpushed commits.
 
-- none is stored for the repository and account;
-- you pass `--new-session`;
-- the stored one clearly did not take the message: `claude` exited non-zero or
-  reported `ok: false` (missing, archived or unreachable). sb tries one new
-  session and stores it instead. If that fails too, the old one stays stored.
+Otherwise `sb cloud session` shows it as `busy`, `holds unpushed work` or
+`work state unknown`. Unknown means the turn did not report, which is always so
+with the [older reply hook](#updating-the-hook). `--reuse-unknown` reuses an
+unknown session anyway. Nothing makes sb reuse one that holds unpushed work, and
+it keeps its slot: have it pushed (`sb cloud send <id>`), or forget it with
+`sb cloud session --reset --slot N`.
+
+**What the report cannot see:** other clones or repositories in the session,
+files outside the repository, ignored files, work done after the turn ended
+(background tasks, or a follow-up typed in the web app that is still running), a
+branch deleted or force-pushed after the turn, and anything inside submodules
+beyond what `git status` shows. A read-only review with a clean checkout and no
+new commits is reported as safe.
+
+**Roles.** `--role` (default `build`; for example `review` or `test`) keeps kinds
+of work apart: a session has the role of its first job and only takes jobs of that
+role, so a review never lands in the session that wrote the code. The pool size
+counts all roles together. So when other roles fill the pool, a role with no
+session gets none until you pass `--new-session` or forget one.
+
+**A fresh session.** `--new-session` creates one within the same limits. With room
+in the pool it is simply added. With the pool full it takes the place of a session
+that is not in use and holds no known unpushed work: one of its own role first,
+free before unknown, the longest unused. If there is none, it exits 4. The old
+session is kept if creating the new one fails.
+
+**Limits.** An account may have `account_limit` (15) unfinished jobs across all
+repositories. `--wait-slot 30m` waits, up to 24h, for room in the pool or under
+this limit, polling the replies branch and locking nothing meanwhile. It fails at
+once when no finishing job could make room. Several `sb` processes at once cannot
+pass either limit: each takes its slot under the state file lock before running
+`claude`, and the slot of a process that died is released.
+
+```toml
+[cloud]
+pool_size = 3
+account_limit = 15
+quiet_after = "2h"
+```
+
+## Tickets
+
+`--ticket KEY` is free text. One unfinished job per repository, ticket (ignoring
+case) and role may exist, across all accounts: a second one exits **5**, naming
+the job and session that hold it. So a build, a review and a test run of `INB-92`
+can be open together, but not two builds. Finished and closed jobs do not block.
+
+`--take-over 'frozen since 15:00'` closes the holder, starts the new job and
+records the reason on both. **The old cloud session is not stopped: it may still
+be running and could still push.** The holder stays closed even if the new launch
+then fails.
+
+## Jobs that do not answer
+
+A job is `ok` or `running`. Extra fields say more:
+
+- `started: false`: **not started**. The current hook reports each prompt as it
+  arrives, and this job's has not. The field is absent when sb cannot know: the
+  older hook, or no record yet from this repository.
+- `quiet: true`: **no reply for a while**. Unfinished, with no hook record for
+  `quiet_after` (2h). It stops counting against `account_limit`, but its session
+  still takes no new job. A late reply makes it normal again. The hook reports
+  only when a prompt arrives and when a turn ends, so a long turn looks the same
+  as a frozen one.
+- `closed_at`: you abandoned it. `state` is unchanged.
+
+```sh
+sb cloud close <id> --reason 'frozen since 15:00'
+```
+
+`close` is local. **sb cannot stop a cloud session**, which may still be running
+and could still push. Its session is dropped from the pool, so nothing more is
+sent into it; check it and archive it in the Claude app.
+
+There is no "waiting for you" state. No Claude Code hook event is documented to
+mean that reliably in a cloud session: `Notification` is not documented there,
+`idle_prompt` follows any finished turn, and a question asked in plain text fires
+no event of its own.
+
+## Follow-ups and failures
+
+`sb cloud send <id>` sends another turn into the job's own session. It exits 4 if
+another unfinished job is in that session. Reopening a finished job counts against
+the account limit (4) and its ticket (5).
 
 When delivery is **unknown** (timeout, interrupt, `claude` killed, or no report
 after a successful exit), sb does not start a second session, because the message
-may be there already. It exits 1 and records the job, `running` with `turn` 0, so
-a reply that does arrive still finds it. Check the session or
-`sb cloud poll --job <id>`, and only rerun with `--new-session` if it never
-arrived.
+may be there already. It exits 1 and keeps the job, `running` with `turn` 0, so a
+reply that does arrive still finds it, its ticket stays held and it counts
+against the account. This also holds when creating a session times out. Check the
+session, and only if it never arrived run `sb cloud close <id>` and start again.
+
+When a pooled session clearly did not take the message (`claude` exited non-zero
+or reported `ok: false`: missing, archived or unreachable), sb creates one new
+session in its slot. When creating a session clearly fails, no job is kept.
+
+## Listing and forgetting sessions
 
 ```sh
-sb cloud session                       # all stored sessions
+sb cloud session                       # all pooled sessions
 sb cloud session --repo acme/app --json
 sb cloud session --reset               # this checkout's repository, all accounts
-sb cloud session --reset --repo acme/app --account claude/work
+sb cloud session --reset --repo acme/app --account claude/work --slot 2
 ```
 
-`sb cloud session` shows the repository, account, session id, URL, jobs sent and
-last use. `--reset` only forgets the stored id, so the next job starts fresh. Jobs
-are kept, and the old session is neither archived nor deleted: archive it in the
-Claude app. `--reset --dry-run` shows what would be forgotten.
+Each row has the slot, role, state, current or last ticket, last use and URL.
+`idle` marks a session with no unfinished sb job for `quiet_after`, as a candidate
+to archive in the Claude app. **That does not prove its work was pushed:** check
+it first. `--reset` only forgets sessions, so that new jobs start fresh ones.
+Jobs are kept, and nothing is archived or deleted.
 
-**The trade-off.** A shared session's history and context keep growing, later jobs
-see earlier ones, and it works from the clone it already has (ask it to pull if it
-needs newer commits). Use `--new-session` for one job, or
-`sb cloud session --reset`, when it gets long or muddled, and after installing or
-updating the reply hook.
+A reused session's history and context keep growing, and it works from the clone
+it already has (ask it to pull if it needs newer commits).
+
+## Updating the hook
+
+Run `sb cloud setup` again in each repository installed by an earlier sb, and
+merge the change. Until then:
+
+- turns report no checkout, so sessions are `work state unknown` and are not
+  reused without `--reuse-unknown`;
+- jobs are never shown as "not started".
+
+A session that already exists keeps the hook in its own clone, so replace it
+(`--new-session`, or `sb cloud session --reset`) to get reports.
+
+## State and older sb
+
+The first write by this version changes `cloud-jobs.json` so that an older sb
+**refuses** it ("cannot read cloud jobs state") instead of rewriting it and losing
+the new fields, or dropping unfinished jobs. That includes the older `sb jobs` and
+a long-running older `sb mcp`: restart them after upgrading. Files written by the
+older version load: each stored session becomes slot 1 with role `build`. Its
+state is unknown until a turn reports, and a job with a turn that was never
+confirmed counts as unfinished until answered or closed.
 
 ## Cleaning up
 
 `sb cloud clean [--repo OWNER/NAME] [--cwd DIR] [--dry-run] [--json]` removes old
 replies from the `replies` branch. `--repo` alone needs no checkout.
 
-A file is touched only if every line in it is a reply of a local job of that
-repository. A shared session's file holds several jobs' replies, and each is
+A file is touched only if every line in it is a record of a local job of that
+repository. A reused session's file holds several jobs' replies, and each is
 judged by its own job:
 
 - **Unfinished job** (latest sent turn unanswered, or a send with an unknown
   outcome pending): all its lines stay.
 - **Finished job:** its latest `Stop` reply stays (if a late reply to an older
   turn is newer than the latest turn's, both stay), even when another job in the
-  file has newer replies. Its older replies and `SessionStart` lines go. All of
+  file has newer replies. Its older replies, `SessionStart` and
+  `UserPromptSubmit` lines go. All of
   its replies must be stored in the local job record first (run `sb cloud poll`),
   else the file is left alone.
 - An unlabelled `SessionStart` of a shared session carries no reply and can go.
@@ -149,11 +256,16 @@ reports through GitHub. It has its own job identity and lifecycle, closer to
 keeping your other settings. The hook does nothing outside cloud sessions.
 It needs `bash`, `git` and `python3` in the cloud environment.
 
-Each prompt ends with `[sb-cloud-job:<token> turn:<n>]`. On `Stop`, the hook
-appends one JSON line to `replies/<session>.jsonl` on the `replies` branch using
+Each prompt ends with `[sb-cloud-job:<token> turn:<n>]`. On `UserPromptSubmit`
+the hook appends a line saying the turn arrived, with no prompt text. On `Stop`,
+it appends one JSON line to `replies/<session>.jsonl` on the `replies` branch using
 a temporary index, so the session's working tree, index and branch are untouched.
 `sb cloud poll` reads that branch only, matches lines by token and turn, and
-marks the job `ok` when its latest turn is answered, otherwise `running`. That
+marks the job `ok` when its latest turn is answered, otherwise `running`. The
+`Stop` line also reports the checkout in `work`: branch, head commit, whether it
+is on a branch of `origin`, and counts of uncommitted files, stashes, unpushed
+branches and unsafe worktrees. No file names or content. It asks `origin` with
+`git ls-remote`, and omits `work` if any of this fails. That
 completion is kept even after the reply drops out of the 50 kept per job.
 Records stamped more than 5 minutes in the future are ignored.
 
@@ -232,12 +344,13 @@ not send.
   100 KiB including the marker (files are read up to 1 MiB).
 - Configured `default_args` are not passed to cloud launches.
 - There is no cancel, and no failed or needs-input state: a session that stops
-  without replying stays `running`. Open its session URL.
-- A follow-up typed in the web app is filed under the last turn sb sent, in a
-  shared session possibly under another job's.
+  without replying stays `running` and becomes quiet. Open its session URL.
+- A follow-up typed in the web app is filed under the last turn sb sent. Until
+  that turn ends, sb does not know the session is working again.
 - If `send` times out, the message may have arrived. Check before resending.
 - A reply file is read up to 5 MiB and a reply is kept up to 16 KiB; sb keeps
-  50 replies per job and 200 jobs, in `cloud-jobs.json` under `$XDG_STATE_HOME/switchboard` (mode 0600, or set
+  50 replies per job and 200 jobs (unfinished ones are never dropped, so there can
+  be more), in `cloud-jobs.json` under `$XDG_STATE_HOME/switchboard` (mode 0600, or set
   `SB_CLOUD_STATE`).
 - `--stop-at` applies to `claude` and `send`; `--tag` does not apply.
 - `sb cloud` depends on what `claude --cloud` prints and on its trust dialog.

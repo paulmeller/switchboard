@@ -600,14 +600,14 @@ account is eligible.
 
 ## sb cloud (Claude Code cloud jobs)
 
-`sb cloud claude|send|session|poll|clean|setup` (syntax and user guide: docs/cloud.md).
+`sb cloud claude|send|session|close|poll|clean|setup` (syntax and user guide: docs/cloud.md).
 
 - `claude` picks a Claude account as other launches do (balanced, `[profile]` or
   `--account`; `--stop-at` applies, `--tag` does not), requires exactly one of
   `--prompt`/`--prompt-file` and a git repository whose GitHub `owner/name` comes
-  from `--repo` or the origin remote (which must agree). It sends the job into the
-  stored shared session (below) or, to create one, runs `claude --name
-  'sb: <owner/name>' --cloud
+  from `--repo` or the origin remote (which must agree). It sends the job into a
+  free pooled session (below) or creates one with `claude --name
+  'sb: <owner/name> <slot>' --cloud
   <prompt + [sb-cloud-job:<token> turn:1]>` in a pseudo-terminal, without
   `default_args` or sb's webhook variables, waits at most 90s for the session
   report, then tears the process group down. The folder-trust dialog is answered
@@ -622,32 +622,68 @@ account is eligible.
   two choices, the trusting one and a `No,` one. A redraw still on `No` is
   retried 500ms later, three arrows at most; any other redraw gets no Enter. No
   other prompt gets input.
-- One shared session is stored per repository and account (`sessions` in the
-  state file, apart from jobs; files without it load). A new job is queued into it
-  with the `send` command line, its own token and turn 1, whether or not earlier
-  jobs are unfinished. A new session is created only when none is stored, with
-  `--new-session`, or once as a fallback when `claude` exits non-zero or reports
-  `ok:false`; it then replaces the stored one (kept if creation fails). Unknown
-  delivery (timeout, interrupt, signal death or exit 128 and above, exit 0 without
-  a report, or non-zero with `ok:true`) never creates a session: exit 1, and the
-  job is recorded `running`, `turn` 0, `next_turn` 2, so a late reply matches.
-  Launches for one repository and account take turns under a file lock, released
-  before `--wait`. A queued message that the cloud session reads during a running
-  turn may get that turn's reply filed under the newer job, leaving the older one
-  `running` (untested live).
-- `session` lists stored sessions (`repo`, `account`, `session_id`,
-  `session_url`, `title`, `jobs_sent`, `created_at`, `last_used`), filtered by
-  `--repo`/`--cwd`/`--account`. `--reset` forgets those of one repository (from
-  `--repo` or the checkout; `--account` narrows), keeping jobs and never
-  archiving or deleting the cloud session, and says so.
+- Pool: up to `cloud.pool_size` (default 3, 1..50) sessions per repository and
+  account, in `sessions` in the state file, each with a slot, a role (that of its
+  first job) and last use. A job goes, with the `send` command line, into a free
+  session of its `--role` (default `build`), last used first; else a new one takes
+  the lowest empty slot if the pool (all roles) has room. Free means: no open job
+  in it, and the latest `Stop` of its last job reported head on an origin branch
+  and no uncommitted files, stashes, unpushed local branches or unsafe worktrees.
+  A session with no report (older hook) is `unknown`, reused only with
+  `--reuse-unknown`; one with unpushed work is never reused. `--new-session`
+  creates within the same limits; with the pool full it replaces a free or
+  unknown session (own role first, free first, longest unused), kept if creation
+  fails, and is refused if there is none.
+- Limits: `cloud.account_limit` (default 15, 1..200) open jobs per account. A job
+  is open while its latest sent turn, or a turn of unknown delivery, has no reply
+  and it is not closed. One with no hook record for `cloud.quiet_after` (default
+  2h, 1m..720h) is `quiet`: it no longer counts against the account, but still
+  holds its session. No room exits 4 with nothing sent. `--wait-slot D` (at most
+  24h) polls and retries, holding no lock, while a finishing job could make room.
+- A slot is reserved, and the job recorded, under the state lock before `claude`
+  runs; `launch` is `reserved`, then `sending`. The launcher holds a per-job file
+  lock. When it is free while `launch` is set, the process is gone: a `reserved`
+  job is removed, a `sending` one kept with delivery unknown, and the slot being
+  created is released. Before reserving, `claude` polls the repositories of the
+  account's and repository's open jobs once (best effort).
+- `--ticket KEY`: at most one open job per repository, ticket (case-insensitive)
+  and role, across accounts, checked under the same lock; else exit 5 naming the
+  job and session. `--take-over REASON` closes the holder, records the reason on
+  both jobs and warns that its session may still run and push.
+- `close <id> [--reason]` sets `closed_at` on an open job (state unchanged) and
+  retires its session from the pool; it cannot stop the cloud session and says so.
+- Fallback: when `claude` exits non-zero or reports `ok:false` for a pooled
+  session, one new session is created in its slot. Unknown delivery (timeout,
+  interrupt, signal death or exit 128 and above, exit 0 without a report, or
+  non-zero with `ok:true`) never creates a second session: exit 1, and the job is
+  kept `running`, `turn` 0, so a late reply matches and its ticket stays held. A
+  creation that times out, or exits 0 or by signal without a report, is unknown
+  too; one that exits 1..127 without a report, or stops at the trust prompt,
+  keeps no job.
+- Job output adds `role`, `ticket`, `closed_at`, `quiet` and `started`: true once
+  any hook record arrived, false when the session's (or, for a new one, the
+  repository's newest) hook reports prompts and none has, else absent. There is no
+  waiting-for-input state: no documented hook event gives it reliably.
+- `session` lists `repo`, `account`, `slot`, `role`, `session_id`, `session_url`,
+  `title`, `jobs_sent`, `created_at`, `last_used`, `state`
+  (`starting|busy|free|unpushed|unknown`), `job_id`, `ticket`, `work`, `quiet` and
+  `idle` (all jobs finished, no use or record for `quiet_after`), filtered by
+  `--repo`/`--cwd`/`--account`/`--slot`. `--reset` forgets those of one repository,
+  keeping jobs and never archiving or deleting the cloud session, and says so.
 - A Claude session id names a job only while one job has it; `send` and `poll
   --job` reject a shared one (exit 2).
 - `send` runs `claude -p <prompt> --cloud <session> --output-format json` on the
-  job's account (or `--account`), at most 60s. Turn numbers are never reused.
+  job's account (or `--account`), at most 60s. Turn numbers are never reused. It
+  is refused for a closed job, beside another open job in the session (exit 4),
+  and when reopening a finished job would pass the account limit (4) or its
+  ticket (5).
 - `poll` reads only `refs/heads/replies`, with `If-None-Match`, over REST with
   `GH_TOKEN`/`GITHUB_TOKEN` or else `gh api`. 404 means no replies yet. Lines
   match by job token and turn, or, unlabelled, by a hook or cloud session id that
-  only one job can own (jobs sharing a cloud session are never guessed between); records
+  only one job can own (jobs sharing a cloud session are never guessed between).
+  `UserPromptSubmit` lines mark a turn as arrived and are not replies. A `Stop`
+  line's `work` (`branch`, `head`, `pushed`, `uncommitted`, `stashes`,
+  `unpushed_branches`, `unsafe_worktrees`) is kept on the job. Records
   stamped over 5 minutes ahead are ignored. A job is `ok` when its latest sent
   turn has a `Stop` reply, else `running`; the highest answered turn is stored,
   so the capped reply list cannot undo it. Reply files over 5 MiB (by tree size)
@@ -660,7 +696,8 @@ account is eligible.
   unanswered, or a send pending with unknown outcome) stays. A finished job's lines
   can go only if all are stored locally, except its latest `Stop` reply (both the
   newest and the latest turn's, if those differ), whatever other jobs in the file
-  have. An unlabelled `SessionStart` of a shared session can go. Kept lines are
+  have. Finished jobs' `UserPromptSubmit` lines and an unlabelled `SessionStart`
+  of a shared session can go. Kept lines are
   unchanged and newline-terminated, so the hook can append. A file with no lines
   left is deleted; one with nothing to drop, and all other files, are kept, and the
   branch is never emptied. It makes one commit on the current tip through the Git data API and
@@ -674,13 +711,17 @@ account is eligible.
   worktree for `--branch`/`--pr`) and optionally creates a push webhook whose
   secret is read from the environment and sent only in the request body. The
   hook does nothing outside cloud sessions and reports no reply text for
-  sessions without a job marker. It caches the marker in a 0700 per-user
+  sessions without a job marker. On `UserPromptSubmit` with a marker it records
+  the arrival, and on `Stop` the checkout state (no file names or content). It caches the marker in a 0700 per-user
   directory (under `XDG_RUNTIME_DIR`, else `HOME`, else `/tmp` with the uid) and
   does nothing if that path is a symlink, foreign-owned or group/world-writable.
 - State is `cloud-jobs.json` (`SB_CLOUD_STATE`), 0600, atomic under a flock:
-  200 jobs, 50 replies each, 16 KiB per reply, 5 MiB per reply file; no prompts or
+  200 jobs, dropping only finished or closed ones (never a pooled session's last),
+  50 replies each, 16 KiB per reply, 5 MiB per reply file; no prompts or
   CLI output, except a reported session title, which is normally the session name. `sb
   jobs` projects it without network access. Replies are untrusted text.
+  `sessions` is always a list: an older sb, which reads an object there, refuses
+  the file rather than rewrite it. Older files load, their sessions as slot 1.
 - Exit codes: 0; 1 launch, delivery, GitHub or `--wait` failure; 2 invalid
-  input; 3 no eligible account. Tests use a fake `claude`, a local HTTP server
+  input; 3 no eligible account; 4 no room; 5 ticket held. Tests use a fake `claude`, a local HTTP server
   and local repositories only.

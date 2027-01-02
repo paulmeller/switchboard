@@ -18,6 +18,9 @@ const dialog = `printf 'Quick safety check: is this a project you created or one
 `
 
 func TestMain(m *testing.M) {
+	if stage := os.Getenv("SB_TEST_CRASH"); stage != "" {
+		crash(os.Getenv("SB_TEST_CRASH_PATH"), stage)
+	}
 	trustInitialDelay = 50 * time.Millisecond
 	os.Exit(m.Run())
 }

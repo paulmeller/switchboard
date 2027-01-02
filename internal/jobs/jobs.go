@@ -28,6 +28,12 @@ type Record struct {
 	SessionID  string       `json:"session_id,omitempty"`
 	SessionURL string       `json:"session_url,omitempty"`
 	Replies    []CloudReply `json:"replies,omitempty"`
+	Role       string       `json:"role,omitempty"`
+	Ticket     string       `json:"ticket,omitempty"`
+	// Started is absent when it is not known whether the session began the job.
+	Started  *bool      `json:"started,omitempty"`
+	Quiet    bool       `json:"quiet,omitempty"`
+	ClosedAt *time.Time `json:"closed_at,omitempty"`
 }
 
 // CloudReply is one hook event reported by a cloud session. Message is text

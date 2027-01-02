@@ -383,7 +383,6 @@ func TestHookScript(t *testing.T) {
 			t.Fatal("hook wrote to stdout:", out)
 		}
 	}
-	hasBranch := func() bool { return run(t, bare, env, "", "git", "for-each-ref", "refs/heads/replies") != "" }
 	const token = "sbcloud-0123456789abcdef"
 	transcript := filepath.Join(root, "transcript.jsonl")
 	lines := []string{
@@ -399,8 +398,10 @@ func TestHookScript(t *testing.T) {
 	hook(true, map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "go\n\n[sb-cloud-job:" + token + " turn:1]"})
 	// A session sb did not start reports no reply text.
 	hook(true, map[string]any{"hook_event_name": "Stop", "session_id": "stranger", "last_assistant_message": "private"})
-	if hasBranch() {
-		t.Fatal("pushed without cause")
+	// The job prompt is reported at once: it shows that the session started it.
+	sent := parseRecords([]byte(run(t, bare, env, "", "git", "show", "replies:replies/s1.jsonl")))
+	if len(sent) != 1 || sent[0].Event != promptEvent || sent[0].Token != token || sent[0].Turn != 1 || sent[0].Hook != hookVersion || sent[0].Message != "" {
+		t.Fatalf("%+v", sent)
 	}
 	hook(true, map[string]any{"hook_event_name": "SessionStart", "session_id": "s1"})
 	hook(true, map[string]any{"hook_event_name": "Stop", "session_id": "s1", "last_assistant_message": "first answer", "transcript_path": transcript})
@@ -418,6 +419,7 @@ func TestHookScript(t *testing.T) {
 		return parseRecords([]byte(run(t, bare, env, "", "git", "show", "replies:"+file)))
 	}
 	first, second := read("replies/s1.jsonl"), read("replies/___s2.jsonl")
+	first = first[1:]
 	if len(first) != 2 || first[0].Event != "SessionStart" || first[0].Message != "started" || first[1].Message != "first answer" || first[1].Token != token || first[1].Turn != 1 {
 		t.Fatalf("%+v", first)
 	}
@@ -430,7 +432,7 @@ func TestHookScript(t *testing.T) {
 	}
 	// The next turn is appended to a file clean rewrote to its latest reply.
 	all := run(t, bare, env, "", "git", "show", "replies:replies/s1.jsonl")
-	kept := all[strings.Index(all, "\n")+1:]
+	kept := strings.Join(strings.SplitAfter(all, "\n")[2:], "")
 	git("fetch", "-q", "origin", "refs/heads/replies")
 	tip := strings.TrimSpace(git("rev-parse", "FETCH_HEAD"))
 	index := append(append([]string{}, env...), "GIT_INDEX_FILE="+filepath.Join(root, "index"), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
@@ -564,53 +566,94 @@ func TestApplySharedSession(t *testing.T) {
 	}
 }
 
-// State written before shared sessions still loads and can gain one.
-func TestLoadWithoutSessions(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "cloud-jobs.json")
-	old := `{"jobs":[{"id":"i","job_token":"t","repo":"o/r","account":"claude/work","session_id":"session_1","turn":1,"next_turn":2,"state":"running"}],"repos":{}}`
-	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+// The Stop line says what reusing the checkout would lose.
+func TestHookScriptReportsWork(t *testing.T) {
+	root := t.TempDir()
+	bare, work, other := filepath.Join(root, "origin.git"), filepath.Join(root, "work"), filepath.Join(root, "other")
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root, "GIT_CONFIG_NOSYSTEM=1", "CLAUDE_PROJECT_DIR=" + work, "SB_CLOUD_HOOK_FORCE=1"}
+	in := func(dir string, args ...string) string {
+		t.Helper()
+		return run(t, dir, env, "", "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+	}
+	git := func(args ...string) string { t.Helper(); return in(work, args...) }
+	commit := func(dir string) { t.Helper(); in(dir, "commit", "-q", "--allow-empty", "-m", "c") }
+	in(root, "init", "-q", "--bare", "-b", "main", bare)
+	in(root, "clone", "-q", bare, work)
+	commit(work)
+	git("push", "-q", "origin", "HEAD:refs/heads/main")
+	script := filepath.Join(root, "hook.sh")
+	if err := os.WriteFile(script, HookScript, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Load(path)
-	if err != nil || s.Find("session_1") == nil {
-		t.Fatal(s, err)
+	const token = "sbcloud-0123456789abcdef"
+	hook := func(input map[string]any) {
+		t.Helper()
+		b, _ := json.Marshal(input)
+		run(t, work, env, string(b), "bash", script)
 	}
-	if _, ok := s.Shared("o/r", "claude/work"); ok || len(s.ListShared("", "")) != 0 {
-		t.Fatal("unexpected session")
+	hook(map[string]any{"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "[sb-cloud-job:" + token + " turn:1]"})
+	report := func() Work {
+		t.Helper()
+		hook(map[string]any{"hook_event_name": "Stop", "session_id": "s1", "last_assistant_message": "done"})
+		records := parseRecords([]byte(run(t, bare, env, "", "git", "show", "replies:replies/s1.jsonl")))
+		last := records[len(records)-1]
+		if last.Work == nil {
+			t.Fatalf("%+v", last)
+		}
+		return *last.Work
 	}
-	if err := Update(path, func(s *Store) error {
-		s.SetShared(SharedSession{Repo: "O/R", Account: "claude/work", SessionID: "session_1"})
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	head := func() string { return strings.TrimSpace(git("rev-parse", "HEAD")) }
+	check := func(name string, safe bool, change func(Work) bool) {
+		t.Helper()
+		w := report()
+		if w.Safe() != safe || w.Head != head() || !change(w) {
+			t.Fatalf("%s: %+v", name, w)
+		}
 	}
-	s, err = Load(path)
-	if _, ok := s.Shared("o/r", "claude/work"); err != nil || !ok || len(s.Jobs) != 1 {
-		t.Fatal(s, err)
-	}
-}
+	check("clean", true, func(w Work) bool { return w.Branch == "main" && w.Pushed })
 
-// Launches into one shared session take turns; other accounts do not wait.
-func TestLockShared(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "cloud-jobs.json")
-	unlock, err := LockShared(t.Context(), path, "o/r", "claude/work")
-	if err != nil {
+	// A review of an old commit is safe after main has moved on, whether or not
+	// this checkout knows the new tip.
+	in(root, "clone", "-q", bare, other)
+	commit(other)
+	in(other, "push", "-q", "origin", "main")
+	git("checkout", "-q", "--detach")
+	check("behind", true, func(w Work) bool { return w.Branch == "" })
+	git("checkout", "-q", "main")
+
+	if err := os.WriteFile(filepath.Join(work, "private-name"), []byte("private-content"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	if _, err := LockShared(short, path, "O/R", "claude/work"); err == nil {
-		t.Fatal("locked twice")
+	check("untracked", false, func(w Work) bool { return w.Uncommitted == 1 && w.Pushed })
+	if got := run(t, bare, env, "", "git", "show", "replies:replies/s1.jsonl"); strings.Contains(got, "private") {
+		t.Fatal(got)
 	}
-	other, err := LockShared(t.Context(), path, "o/r", "claude/personal")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other()
-	unlock()
-	again, err := LockShared(t.Context(), path, "o/r", "claude/work")
-	if err != nil {
-		t.Fatal(err)
-	}
-	again()
+	git("add", "private-name")
+	git("stash", "-q")
+	check("stash", false, func(w Work) bool { return w.Stashes == 1 && w.Uncommitted == 0 })
+	git("stash", "drop", "-q")
+
+	git("checkout", "-q", "-b", "fix")
+	commit(work)
+	check("unpushed head", false, func(w Work) bool { return !w.Pushed && w.Branch == "fix" })
+	git("checkout", "-q", "main")
+	check("unpushed branch", false, func(w Work) bool { return w.Pushed && w.UnpushedBranches == 1 })
+	git("push", "-q", "origin", "fix")
+	check("pushed branch", true, func(w Work) bool { return w.UnpushedBranches == 0 })
+
+	tree := filepath.Join(root, "tree")
+	git("worktree", "add", "-q", "--detach", tree)
+	check("clean worktree", true, func(w Work) bool { return w.UnsafeWorktrees == 0 })
+	commit(tree)
+	check("worktree commit", false, func(w Work) bool { return w.UnsafeWorktrees == 1 })
+	git("worktree", "remove", "--force", tree)
+
+	// A tracking ref that outlived its branch does not count as pushed.
+	git("checkout", "-q", "fix")
+	run(t, bare, env, "", "git", "update-ref", "-d", "refs/heads/fix")
+	check("deleted branch", false, func(w Work) bool { return !w.Pushed })
+
+	// Without origin the state cannot be told, and no report is made.
+	git("remote", "set-url", "origin", filepath.Join(root, "missing"))
+	hook(map[string]any{"hook_event_name": "Stop", "session_id": "s1", "last_assistant_message": "done"})
 }

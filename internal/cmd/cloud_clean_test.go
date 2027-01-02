@@ -25,12 +25,12 @@ func sessionRig(t *testing.T) (*cloudRig, cloud.Job) {
 	t.Helper()
 	r := newCloudRig(t)
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
-	job := r.job()
+	job := r.only()
 	r.want(0, "cloud", "send", job.ID, "--prompt", "two")
 	r.gh.set("replies/hook-1.jsonl", hookLine(job.Token, 0, "started")+hookLine(job.Token, 1, "first")+hookLine(job.Token, 2, "second"))
 	r.want(0, "cloud", "poll")
 	r.gh.take()
-	return r, r.job()
+	return r, r.only()
 }
 
 func TestCloudCleanRewrite(t *testing.T) {
@@ -78,7 +78,7 @@ func TestCloudCleanRewrite(t *testing.T) {
 	if repo["status"] != "updated" || repo["new_replies"] != float64(0) || !slices.ContainsFunc(r.gh.take(), func(c string) bool { return strings.HasPrefix(c, "GET git/blobs/") }) {
 		t.Fatal(r.out.String())
 	}
-	if after := r.job(); after.State != "ok" || after.Turn != 2 || after.RepliedTurn != 2 || after.UpdatedAt != job.UpdatedAt || !slices.Equal(after.Replies, job.Replies) {
+	if after := r.only(); after.State != "ok" || after.Turn != 2 || after.RepliedTurn != 2 || after.UpdatedAt != job.UpdatedAt || !slices.Equal(after.Replies, job.Replies) {
 		t.Fatalf("%+v", after)
 	}
 	if doc := r.want(0, "--json", "cloud", "clean", "--repo", "o/r"); doc["status"] != "nothing_to_remove" || !strings.Contains(cleaned(doc, "kept")[path], "only the latest reply") {
@@ -89,7 +89,7 @@ func TestCloudCleanRewrite(t *testing.T) {
 	r.want(0, "cloud", "send", job.ID, "--prompt", "three")
 	r.gh.set(path, r.gh.files[path]+hookLine(job.Token, 3, "third"))
 	r.want(0, "cloud", "poll")
-	if after := r.job(); after.State != "ok" || after.RepliedTurn != 3 || len(after.Replies) != len(job.Replies)+1 {
+	if after := r.only(); after.State != "ok" || after.RepliedTurn != 3 || len(after.Replies) != len(job.Replies)+1 {
 		t.Fatalf("%+v", after)
 	}
 	r.want(0, "cloud", "clean", "--repo", "o/r")
@@ -143,6 +143,7 @@ func TestCloudCleanRewriteRefusals(t *testing.T) {
 	// A send whose outcome is unknown reserves a turn.
 	if err := cloud.Update(r.app.cloudPath(), func(s *cloud.Store) error {
 		s.Find(job.ID).NextTurn++
+		s.Find(job.ID).PendingTurn = 3
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -156,7 +157,7 @@ func cleanRig(t *testing.T) (*cloudRig, cloud.Job) {
 	t.Helper()
 	r := newCloudRig(t)
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
-	done := r.job()
+	done := r.only()
 	r.want(0, "cloud", "send", done.ID, "--prompt", "two")
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "other")
 	var running cloud.Job
@@ -304,7 +305,7 @@ func TestCloudCleanRefusals(t *testing.T) {
 	}
 	// A branch holding only superseded files is not emptied.
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
-	job := r.job()
+	job := r.only()
 	r.gh.set("replies/old.jsonl", reply(job.Token, 1, "first"))
 	r.want(0, "cloud", "poll")
 	r.want(0, "cloud", "send", job.ID, "--prompt", "two")
