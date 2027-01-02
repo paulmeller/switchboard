@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"switchboard/internal/usage"
+
 	"github.com/alecthomas/kong"
 )
 
@@ -100,7 +102,10 @@ func TestCommandHelpShowsRelevantFlags(t *testing.T) {
 func TestLauncherHelp(t *testing.T) {
 	for _, tool := range []string{"claude", "codex", "agy", "grok"} {
 		want := helpFor(t, "--help", tool)
-		inOrder(t, want, "[<profile>] [-- <"+tool+" arguments>]", "-- --help")
+		inOrder(t, want, "[<profile>] [<"+tool+" arguments>]", " --help  # ")
+		if strings.Contains(want, "-- ") {
+			t.Errorf("%s help still asks for --", tool)
+		}
 		for _, args := range [][]string{{tool, "--help"}, {tool, "-h"}, {"--account", tool + "/x", tool, "--help"}, {"--config", "/does/not/exist", tool, "--help"}} {
 			if got := helpFor(t, args...); got != want {
 				t.Errorf("%v does not show sb's help", args)
@@ -109,24 +114,52 @@ func TestLauncherHelp(t *testing.T) {
 	}
 }
 
-func TestLauncherForwardsHelpToTool(t *testing.T) {
+// A named profile ends sb's own parsing: the rest is the tool's, even flags
+// that sb also defines. A leading -- is optional and dropped.
+func TestLauncherForwardsArgsToTool(t *testing.T) {
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
+	tools := []string{"claude", "codex", "agy", "grok"}
+	accounts := ""
+	for _, tool := range tools {
+		if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		accounts += "[[tool_accounts]]\nid = \"" + tool + "/personal\"\nlabel = \"Test\"\n"
+		if tool == "claude" {
+			accounts += "config_dir = \"" + t.TempDir() + "\"\n"
+		}
 	}
 	t.Setenv("PATH", bin)
-	for _, args := range [][]string{{"codex", "personal", "--", "--help"}, {"codex", "--", "--help"}, {"codex", "personal", "--help"}, {"codex", "exec", "--help"}} {
-		var out, diag bytes.Buffer
-		a, _ := helpApp(t, &out, &diag)
-		a.Probe = profileProbe{map[string]bool{"codex/work": true}}
-		var got []string
-		a.Execute = func(_ string, argv, _ []string) (int, error) { got = argv; return 0, nil }
-		want := []string{"--help"}
-		if args[1] == "exec" {
-			want = []string{"exec", "--help"}
-		}
-		if code := a.Run(args); code != 0 || !reflect.DeepEqual(got, want) || out.Len() != 0 {
-			t.Errorf("%v: code %d, argv %q, stderr %q", args, code, got, diag.String())
+	conf := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(conf, []byte(accounts), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sbFlags := []string{"-p", "x y", "--json", "--plain", "--version", "--dry-run", "--account", "other", "--config=none", "--help"}
+	for _, tool := range tools {
+		for _, tc := range []struct{ args, want []string }{
+			{[]string{tool, "personal", "--help"}, []string{"--help"}},
+			{[]string{tool, "personal", "-h"}, []string{"-h"}},
+			{[]string{tool, "personal", "-p", "x"}, []string{"-p", "x"}},
+			{append([]string{tool, "personal"}, sbFlags...), sbFlags},
+			{[]string{tool, "personal", "--", "--help"}, []string{"--help"}},
+			{[]string{tool, "personal", "-p", "--", "--help"}, []string{"-p", "--", "--help"}},
+			{[]string{tool, "--", "--help"}, []string{"--help"}},
+			{[]string{tool, "exec", "--help"}, []string{"exec", "--help"}},
+			{[]string{"--account", tool + "/personal", tool, "personal", "--help"}, []string{"--help"}},
+			{[]string{"--account=" + tool + "/personal", "--no-log", tool, "personal", "-p", "x"}, []string{"-p", "x"}},
+		} {
+			var out, diag bytes.Buffer
+			a, _ := helpApp(t, &out, &diag)
+			a.Probe = profileProbe{map[string]bool{tool + "/personal": true}}
+			a.UsageSource = usage.Unsupported{}
+			var got []string
+			a.Execute = func(_ string, argv, _ []string) (int, error) { got = argv; return 0, nil }
+			if code := a.Run(append([]string{"--config", conf}, tc.args...)); code != 0 || !reflect.DeepEqual(got, tc.want) || out.Len() != 0 {
+				t.Errorf("%v: code %d, argv %q, stderr %q", tc.args, code, got, diag.String())
+			}
+			if !strings.Contains(diag.String(), "using "+tool+"/personal") {
+				t.Errorf("%v: stderr %q", tc.args, diag.String())
+			}
 		}
 	}
 }

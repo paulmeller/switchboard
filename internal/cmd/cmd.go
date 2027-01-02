@@ -30,7 +30,7 @@ import (
 const Version = "0.1.13"
 
 type Launch struct {
-	Args []string `arg:"" optional:"" sep:"none" help:"Optional profile name, then arguments for the tool after --."`
+	Args []string `arg:"" optional:"" sep:"none" help:"Optional profile name, then arguments for the tool."`
 }
 type CLI struct {
 	ClassifierProvider string `placeholder:"NAME" help:"Classifier service: typesafe, ai-gateway or off." env:"SB_CLASSIFIER_PROVIDER"`

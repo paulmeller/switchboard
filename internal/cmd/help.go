@@ -50,11 +50,11 @@ type commandHelp struct {
 }
 
 var rootExamples = []string{
-	"sb claude personal              # interactive session on a named account",
-	"sb codex personal -- --version  # pass arguments to the tool after --",
-	"sb exec 'fix tests'             # run unattended and print the reply",
-	"sb usage --json                 # quota used, for scripts",
-	"sb --dry-run 'fix tests'        # show the choice without launching",
+	"sb claude personal         # interactive session on a named account",
+	"sb claude personal --help  # Claude Code's own help",
+	"sb exec 'fix tests'        # run unattended and print the reply",
+	"sb usage --json            # quota used, for scripts",
+	"sb --dry-run 'fix tests'   # show the choice without launching",
 }
 
 var commandHelps = map[string]commandHelp{
@@ -106,14 +106,14 @@ var commandHelps = map[string]commandHelp{
 
 func launcherHelp(tool, title, profile string) commandHelp {
 	return commandHelp{
-		usage: fmt.Sprintf("sb [flags] %s [<profile>] [-- <%s arguments>]", tool, tool),
-		detail: fmt.Sprintf("Name a configured profile to use that account. sb flags go before %q; everything after it, apart from the profile, goes to %s unchanged. "+
-			"Put -- first so that flags such as --help reach %s.", tool, title, title),
+		usage: fmt.Sprintf("sb [flags] %s [<profile>] [<%s arguments>]", tool, tool),
+		detail: fmt.Sprintf("Name a configured profile to use that account. Everything after the profile goes to %s unchanged, including --help. "+
+			"Put sb's own flags before %q.", title, tool),
 		examples: []string{
 			fmt.Sprintf("sb %s", tool),
 			fmt.Sprintf("sb %s %s", tool, profile),
 			fmt.Sprintf("sb --dry-run %s", tool),
-			fmt.Sprintf("sb %s %s -- --help  # %s's own help", tool, profile, title),
+			fmt.Sprintf("sb %s %s --help  # %s's own help", tool, profile, title),
 		},
 	}
 }
