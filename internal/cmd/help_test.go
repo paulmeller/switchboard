@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -109,6 +110,11 @@ func TestLauncherHelp(t *testing.T) {
 }
 
 func TestLauncherForwardsHelpToTool(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
 	for _, args := range [][]string{{"codex", "personal", "--", "--help"}, {"codex", "--", "--help"}, {"codex", "personal", "--help"}, {"codex", "exec", "--help"}} {
 		var out, diag bytes.Buffer
 		a, _ := helpApp(t, &out, &diag)
