@@ -30,90 +30,90 @@ import (
 const Version = "0.1.13"
 
 type Launch struct {
-	Args []string `arg:"" optional:"" sep:"none" help:"Optional configured profile (e.g. work, personal, or custom), then tool arguments (use --)."`
+	Args []string `arg:"" optional:"" sep:"none" help:"Optional profile name, then arguments for the tool after --."`
 }
 type CLI struct {
-	ClassifierProvider string `help:"Classifier: typesafe, ai-gateway or off." env:"SB_CLASSIFIER_PROVIDER"`
-	ClassifierBaseURL  string `help:"Classifier TypeSafe-compatible base URL." env:"SB_CLASSIFIER_BASE_URL"`
-	ClassifierModel    string `help:"Classifier model." env:"SB_CLASSIFIER_MODEL"`
-	JSON               bool   `help:"Emit one JSON document."`
-	Plain              bool   `help:"Stable tab-separated output."`
-	NoInput            bool   `help:"Never prompt (sb never prompts)."`
-	DryRun             bool   `help:"Select without launch, homes or state writes; may append decision log."`
-	NoLog              bool   `help:"Disable decision logging for this invocation."`
-	Version            bool   `help:"Print version."`
-	Config             string `help:"Config TOML path." env:"SB_CONFIG"`
-	Account            string `help:"Hard pin tool/profile; for feedback, correct the account." env:"SB_ACCOUNT"`
-	StopAt             string `name:"stop-at" help:"Launches: skip accounts whose quota is unknown or at or above this percent (97 or 97%); exit 3 if none is left."`
-	Tag                string `help:"Launches: record this run's account, times and usage change under a tag (sb usage --by-tag)."`
-	NoModelCheck       bool   `help:"Launches: pass --model through without checking it against the account's model list."`
-	Claude             Launch `cmd:"" passthrough:"" help:"Balance Claude accounts and exec; optional profile pin."`
-	Codex              Launch `cmd:"" passthrough:"" help:"Balance Codex accounts and exec; optional profile pin."`
-	Agy                Launch `cmd:"" passthrough:"" help:"Balance configured Antigravity accounts and exec; optional profile pin."`
-	Grok               Launch `cmd:"" passthrough:"" help:"Balance configured Grok accounts and exec; optional profile pin."`
+	ClassifierProvider string `placeholder:"NAME" help:"Classifier service: typesafe, ai-gateway or off." env:"SB_CLASSIFIER_PROVIDER"`
+	ClassifierBaseURL  string `placeholder:"URL" help:"Base URL of a TypeSafe-compatible classifier." env:"SB_CLASSIFIER_BASE_URL"`
+	ClassifierModel    string `placeholder:"MODEL" help:"Classifier model." env:"SB_CLASSIFIER_MODEL"`
+	JSON               bool   `help:"Print one JSON document."`
+	Plain              bool   `help:"Print stable tab-separated rows for scripts."`
+	NoInput            bool   `help:"Never prompt for input."`
+	DryRun             bool   `help:"Show what would happen without launching or writing state; the choice may still be logged."`
+	NoLog              bool   `help:"Do not write this run to the decision log."`
+	Version            bool   `help:"Print the sb version."`
+	Config             string `placeholder:"PATH" help:"Use this config file." env:"SB_CONFIG"`
+	Account            string `placeholder:"TOOL/PROFILE" help:"Use exactly this account; with feedback, the account that was right." env:"SB_ACCOUNT"`
+	StopAt             string `name:"stop-at" placeholder:"PERCENT" help:"Skip accounts whose usage is unknown or at or above this percent (97 or 97%); exit 3 if none is left."`
+	Tag                string `placeholder:"NAME" help:"Record this run's account, times and usage change under a tag; see sb usage --by-tag."`
+	NoModelCheck       bool   `help:"Pass --model through without checking it against the account's model list."`
+	Claude             Launch `cmd:"" passthrough:"" help:"Start Claude Code on the account with most room, or one you name."`
+	Codex              Launch `cmd:"" passthrough:"" help:"Start Codex on the account with most room, or one you name."`
+	Agy                Launch `cmd:"" passthrough:"" help:"Start Antigravity on the account with most room, or one you name."`
+	Grok               Launch `cmd:"" passthrough:"" help:"Start Grok on the account with most room, or one you name."`
 
-	ClientRequestID *string `name:"client-request-id" placeholder:"ID" help:"Replay retries of exec or rex run with this request ID; an unknown-usage --stop-at refusal is checked again and needs the same or a lower cap."`
-	Machine         *string `placeholder:"NAME" help:"Require this local machine for exec or rex run."`
+	ClientRequestID *string `name:"client-request-id" placeholder:"ID" help:"Make retries safe: repeating this ID returns the first result instead of running again."`
+	Machine         *string `placeholder:"NAME" help:"Run only if this is the named machine (local, or its hostname)."`
 
 	Status struct {
-		Refresh bool `help:"Probe logins and read quota live instead of using the cached report."`
-	} `cmd:"" help:"Show each account's health, remaining quota and login, cached for status_cache_ttl."`
-	Doctor struct{} `cmd:"" help:"Check local prerequisites without changing them."`
+		Refresh bool `help:"Check logins and quota now instead of using the cached report."`
+	} `cmd:"" help:"Show each account's health, quota left and login."`
+	Doctor struct{} `cmd:"" help:"Check that the CLIs and accounts are set up; changes nothing."`
 	Usage  struct {
-		ByTag    bool          `help:"Report recorded --tag runs instead of live usage (local state only)."`
+		ByTag    bool          `help:"Report runs recorded with --tag instead of live usage."`
 		Watch    bool          `help:"Repeat the report until interrupted."`
 		Interval time.Duration `help:"Time between --watch reports (at least 1s)." default:"1m"`
-		Count    int           `help:"Stop --watch after this many reports (0 means no limit)."`
-		AlertAt  string        `help:"Warn on stderr when a window is at or above this percent."`
-	} `cmd:"" help:"Read safe live usage; unknown values remain null."`
+		Count    int           `placeholder:"N" help:"Stop --watch after this many reports (0 means no limit)."`
+		AlertAt  string        `placeholder:"PERCENT" help:"Warn on stderr when a usage window is at or above this percent."`
+	} `cmd:"" help:"Show how much quota each account has used."`
 	Models struct {
 		Tool    string `arg:"" help:"claude, codex, agy or grok."`
 		Profile string `arg:"" optional:"" help:"Configured profile (default: the tool's first account)."`
-	} `cmd:"" help:"List the models an account supports, and where the list came from."`
+	} `cmd:"" help:"List the models an account supports."`
 	Pick struct {
-		Family      string  `arg:"" help:"Family: claude, codex, agy or grok."`
-		MinHeadroom float64 `help:"Minimum known headroom percentage (0..100)."`
-	} `cmd:"" help:"Print the next eligible account without writing state."`
+		Family      string  `arg:"" help:"claude, codex, agy or grok."`
+		MinHeadroom float64 `placeholder:"PERCENT" help:"Only accounts known to have at least this percent left (0 to 100)."`
+	} `cmd:"" help:"Print the account sb would use next for a tool."`
 	Help struct {
-		Agent bool `help:"Print the agent guide."`
-	} `cmd:"" help:"Show top-level help or the agent guide."`
-	Schema struct{} `cmd:"" help:"Describe actual commands and output contracts."`
-	ACP    struct{} `cmd:"" help:"Run an ACP agent over stdio."`
+		Agent bool `help:"Print the guide for AI agents."`
+	} `cmd:"" help:"Show this help, or the guide for AI agents (--agent)."`
+	Schema struct{} `cmd:"" help:"Describe every command and output format (use --json)."`
+	ACP    struct{} `cmd:"" help:"Run sb as an ACP (Agent Client Protocol) agent over stdio."`
 	MCP    struct {
-		Action *string `arg:"" optional:"" help:"Use check to verify configuration and the MCP handshake offline."`
-	} `cmd:"" help:"Serve MCP over stdio or run mcp check."`
+		Action *string `arg:"" optional:"" help:"check: test the configuration and MCP handshake offline."`
+	} `cmd:"" help:"Serve sb's tools over MCP on stdio, or test the setup."`
 	Classify struct {
-		Task string `arg:"" help:"Task to classify without launching."`
-	} `cmd:"" help:"Calibrate routing; may send task text to Jev."`
+		Task string `arg:"" help:"Task text (quote as one argument)."`
+	} `cmd:"" help:"Show where a task would be sent, without launching."`
 	Feedback struct {
-		ID     string `arg:"" help:"Decision UUID or last."`
-		OK     bool   `help:"Stored family and account were correct."`
-		Family string `help:"Correct launchable family."`
-	} `cmd:"" help:"Append a local decision label (even with --no-log)."`
-	Tune struct{} `cmd:"" help:"Report local labelled routing accuracy and probability floors."`
+		ID     string `arg:"" help:"Decision ID, or last."`
+		OK     bool   `help:"The tool and account were right."`
+		Family string `placeholder:"TOOL" help:"The tool that was right: claude, codex, agy or grok."`
+	} `cmd:"" help:"Record whether sb chose the right tool and account."`
+	Tune struct{} `cmd:"" help:"Report how often routing was right, based on your feedback."`
 	Run  struct {
-		Task string `arg:"" help:"Task prompt (quote as one argument)."`
-	} `cmd:"" help:"Route a task and exec the selected tool."`
-	Jobs JobsCmd `cmd:"" help:"List recorded exec, headless and Rex jobs without contacting providers."`
+		Task string `arg:"" help:"Task text (quote as one argument)."`
+	} `cmd:"" help:"Choose a tool for a task and open it interactively."`
+	Jobs JobsCmd `cmd:"" help:"List recorded exec, headless and Rex jobs."`
 	Exec struct {
 		WebhookFlags
-		Task string `arg:"" help:"Task prompt to run non-interactively on the selected CLI."`
-	} `cmd:"" help:"Route a task and run the selected CLI in headless/print mode; on a limit hit, hand off to the next account ([handoff])."`
-	Council  CouncilCmd  `cmd:"" help:"Run one prompt in parallel across tools and compare replies."`
-	Critic   CriticCmd   `cmd:"" help:"Build and review locally for up to two rounds."`
-	Headless HeadlessCmd `cmd:"" help:"Run a prompt file unattended on claude, codex, agy, grok or an ACP harness; --dry-run prints the translated command."`
+		Task string `arg:"" help:"Task text (quote as one argument)."`
+	} `cmd:"" help:"Choose a tool for a task, run it unattended and print the reply."`
+	Council  CouncilCmd  `cmd:"" help:"Ask several tools the same question and compare replies."`
+	Critic   CriticCmd   `cmd:"" help:"Have one tool do the work and another review it."`
+	Headless HeadlessCmd `cmd:"" help:"Run a prompt file unattended on a tool you name."`
 	Cooldown struct {
-		Account  string        `arg:"" help:"tool/profile"`
-		Duration time.Duration `help:"Local cooldown duration after a 429." default:"1h"`
-		Clear    bool          `help:"Remove the account's cooldown instead."`
-	} `cmd:"" help:"Report or clear a local cooldown (limit hits also set one automatically)."`
+		Account  string        `arg:"" help:"Account as tool/profile, e.g. claude/work."`
+		Duration time.Duration `help:"How long to skip the account." default:"1h"`
+		Clear    bool          `help:"Use the account again now."`
+	} `cmd:"" help:"Skip an account for a while, or clear that (--clear)."`
 	Login struct {
-		Account string `arg:"" help:"Configured tool/profile (e.g. claude/client, codex/client, agy/second)."`
-	} `cmd:"" help:"Sign in to a configured account using the genuine CLI."`
-	Rex        RexCmd `cmd:"" help:"One Rex session per repo; each job is a named window. Example: sb rex run --repo myrepo --job lint -- make lint"`
+		Account string `arg:"" help:"Account as tool/profile, e.g. codex/personal."`
+	} `cmd:"" help:"Sign in to an account with the tool's own login."`
+	Rex        RexCmd `cmd:"" help:"Run and track jobs in Rex, a terminal session server you provide."`
 	Statusline struct {
-		Profile string `arg:"" optional:"" help:"Optional Claude profile name (defaults to SB_ACTIVE_ACCOUNT or the profile matching CLAUDE_CONFIG_DIR; if neither resolves nothing is recorded and it exits 0)."`
-	} `cmd:"" help:"Read Claude Code statusLine JSON from stdin and record normalized rate-limit snapshots."`
+		Profile string `arg:"" optional:"" help:"Claude profile (default: SB_ACTIVE_ACCOUNT, or the profile matching CLAUDE_CONFIG_DIR; if neither matches, nothing is recorded)."`
+	} `cmd:"" help:"Record Claude usage from Claude Code's status line (on stdin)."`
 }
 type App struct {
 	In          io.Reader
@@ -254,13 +254,19 @@ parsedVersion:
 		return a.emit(CLI{JSON: jsonVersion}, map[string]string{"version": Version}, []string{Version})
 	}
 	var c CLI
-	p, e := kong.New(&c, kong.Name("sb"), kong.Description("Local CLI launcher. Examples: sb --dry-run 'fix tests'; sb codex personal -- --version"), kong.Writers(a.Out, a.Err), kong.Exit(func(code int) { panic(parserExit(code)) }))
+	p, e := kong.New(&c, kong.Name("sb"), kong.Description("Run Claude Code, Codex, Antigravity and Grok on the account with most room."), kong.Help(printHelp), kong.Writers(a.Out, a.Err), kong.Exit(func(code int) { panic(parserExit(code)) }))
 	if e != nil {
 		return a.fail(2, "cannot initialize commands")
 	}
 	ctx, e := p.Parse(normalize(args))
 	if e != nil {
 		return a.fail(2, "invalid arguments; use sb --help")
+	}
+	// Launchers pass their argv through, so Kong never sees a leading --help.
+	// Answer it before config, selection or logging; after -- it is the tool's.
+	if family := wantsLauncherHelp(c); family != "" {
+		_, _ = p.Parse([]string{"--help", family})
+		return 0
 	}
 	if c.JSON && c.Plain {
 		return a.fail(2, "choose --json or --plain")

@@ -15,8 +15,8 @@ import (
 )
 
 type WebhookFlags struct {
-	WebhookURL       string `name:"webhook-url" help:"HTTP(S) endpoint for job notifications."`
-	WebhookSecretEnv string `help:"Name of the environment variable holding the signing key."`
+	WebhookURL       string `name:"webhook-url" placeholder:"URL" help:"HTTP(S) endpoint for job notifications."`
+	WebhookSecretEnv string `placeholder:"VAR" help:"Name of the environment variable holding the signing key."`
 }
 
 func (a *App) configureWebhook(w *config.Webhook, flags WebhookFlags) error {
@@ -43,10 +43,10 @@ func (a *App) saveJob(r jobs.Record) {
 }
 
 type JobsCmd struct {
-	UpdatedSince *string `help:"Only updates strictly after this RFC3339 timestamp."`
-	Repo         string  `help:"Exact repository name."`
-	State        string  `help:"Exact job state."`
-	Limit        *int    `help:"Maximum number of jobs (positive)."`
+	UpdatedSince *string `placeholder:"TIME" help:"Only updates strictly after this RFC3339 timestamp."`
+	Repo         string  `placeholder:"NAME" help:"Exact repository name."`
+	State        string  `placeholder:"STATE" help:"Exact job state."`
+	Limit        *int    `placeholder:"N" help:"Maximum number of jobs (positive)."`
 }
 
 func jobsContract() map[string]any {

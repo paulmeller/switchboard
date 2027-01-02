@@ -19,11 +19,11 @@ import (
 type HeadlessCmd struct {
 	WebhookFlags
 	Family     string `arg:"" help:"claude, codex, agy, grok or a configured ACP harness."`
-	Profile    string `arg:"" optional:"" help:"Configured profile to pin (default: balance the family)."`
-	CWD        string `name:"cwd" help:"Working directory of the run (default: current)."`
-	PromptFile string `name:"prompt-file" help:"File holding the prompt, or - for stdin (required)."`
+	Profile    string `arg:"" optional:"" help:"Profile to use (default: the account with most room)."`
+	CWD        string `name:"cwd" placeholder:"DIR" help:"Working directory of the run (default: current)."`
+	PromptFile string `name:"prompt-file" placeholder:"FILE" help:"File holding the prompt, or - for stdin (required)."`
 	Yes        bool   `help:"Let the tool act without asking: pass its approval or sandbox bypass flags (ACP harness: approve its permission requests)."`
-	Model      string `help:"Model for the run."`
+	Model      string `placeholder:"MODEL" help:"Model for the run."`
 }
 
 const maxPromptBytes = 1 << 20

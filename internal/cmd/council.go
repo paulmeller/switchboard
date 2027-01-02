@@ -23,10 +23,10 @@ import (
 )
 
 type CouncilCmd struct {
-	Members    []string      `name:"members" short:"m" sep:"," help:"Comma-separated tools or tool/profile pins (default claude,codex,agy)."`
-	PromptFile string        `name:"prompt-file" help:"Read the prompt from a file or - for stdin."`
-	Schema     string        `name:"schema" help:"Validate each reply against a JSON Schema file."`
-	CWD        string        `name:"cwd" default:"." help:"Working directory for all members."`
+	Members    []string      `name:"members" short:"m" sep:"," placeholder:"TOOL" help:"Comma-separated tools or tool/profile accounts (default claude,codex,agy)."`
+	PromptFile string        `name:"prompt-file" placeholder:"FILE" help:"Read the prompt from a file or - for stdin."`
+	Schema     string        `name:"schema" placeholder:"FILE" help:"Validate each reply against a JSON Schema file."`
+	CWD        string        `name:"cwd" default:"." placeholder:"DIR" help:"Working directory for all members (default: current)."`
 	Timeout    time.Duration `default:"2m" help:"Execution timeout per member."`
 	Yes        bool          `help:"Let tools act without asking: pass approval/sandbox bypass flags."`
 	Prompt     []string      `arg:"" optional:"" help:"Prompt words (or use --prompt-file)."`

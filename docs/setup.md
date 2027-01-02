@@ -81,6 +81,8 @@ sb claude
 sb claude work -- --model sonnet
 sb codex personal
 sb codex personal -- --version   # pass arguments through
+sb claude --help                 # sb's help for this command
+sb claude personal -- --help     # Claude Code's own help
 sb agy
 ```
 
