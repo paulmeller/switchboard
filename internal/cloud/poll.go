@@ -26,6 +26,10 @@ const (
 	maxReplyFile = 5 << 20
 	// maxSkew is how far ahead of now a record's timestamp may be.
 	maxSkew = 5 * time.Minute
+	// hookVersion is what the current hook.sh stamps on its records. It reports
+	// each prompt, and the checkout on Stop.
+	hookVersion = 2
+	promptEvent = "UserPromptSubmit"
 )
 
 var (
@@ -57,6 +61,30 @@ type hookRecord struct {
 	Event     string `json:"hook_event_name"`
 	Timestamp string `json:"timestamp"`
 	Message   string `json:"message"`
+	// Hook is absent from the records of the first hook.
+	Hook int   `json:"hook"`
+	Work *Work `json:"work"`
+}
+
+// Work is what the hook saw in the session's checkout when a turn ended. It
+// holds no file names or content.
+type Work struct {
+	Branch string `json:"branch"`
+	Head   string `json:"head"`
+	// Pushed says head is on a branch of origin.
+	Pushed      bool `json:"pushed"`
+	Uncommitted int  `json:"uncommitted"`
+	Stashes     int  `json:"stashes"`
+	// UnpushedBranches counts the other local branches with commits that are on
+	// no remote, and UnsafeWorktrees the other worktrees with such commits or
+	// uncommitted files.
+	UnpushedBranches int `json:"unpushed_branches"`
+	UnsafeWorktrees  int `json:"unsafe_worktrees"`
+}
+
+// Safe says nothing the hook can see would be lost.
+func (w Work) Safe() bool {
+	return w.Pushed && w.Uncommitted == 0 && w.Stashes == 0 && w.UnpushedBranches == 0 && w.UnsafeWorktrees == 0
 }
 
 // Poll reads the replies branch of repo, and nothing else, and applies new
@@ -257,7 +285,7 @@ func getJSON(ctx context.Context, gh GitHub, path string, v any) error {
 func parseRecords(data []byte) (out []hookRecord) {
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		var r hookRecord
-		if json.Unmarshal(line, &r) != nil || r.Event != "Stop" && r.Event != "SessionStart" {
+		if json.Unmarshal(line, &r) != nil || r.Event != "Stop" && r.Event != "SessionStart" && r.Event != promptEvent {
 			continue
 		}
 		if _, err := time.Parse(time.RFC3339, r.Timestamp); err != nil {
@@ -273,7 +301,41 @@ func apply(s *Store, repo string, records []hookRecord, now time.Time) int {
 	added := 0
 	changed := map[*Job]bool{}
 	mine := func(j *Job) bool { return strings.EqualFold(j.Repo, repo) }
+	// note takes from a record everything but the reply itself.
+	note := func(j *Job, r hookRecord) {
+		stamp, _ := time.Parse(time.RFC3339, r.Timestamp)
+		if stamp.After(j.SeenAt) {
+			j.SeenAt = stamp
+			changed[j] = true
+		}
+		// A later record without a report makes the checkout unknown again.
+		if r.Event == "Stop" && stamp.After(j.WorkAt) {
+			j.Work, j.WorkAt = r.Work, stamp
+			changed[j] = true
+		}
+		version := max(r.Hook, 1)
+		if s.Hooks == nil {
+			s.Hooks = map[string]HookSeen{}
+		}
+		if key := strings.ToLower(repo); stamp.After(s.Hooks[key].At) {
+			s.Hooks[key] = HookSeen{version, stamp}
+		}
+		for i := range s.Sessions {
+			if v := &s.Sessions[i]; inSession(*j, *v) && stamp.After(v.HookAt) {
+				v.Hook, v.HookAt = version, stamp
+			}
+		}
+	}
 	add := func(j *Job, r hookRecord) {
+		note(j, r)
+		// A prompt is not a reply: it shows that the turn arrived.
+		if r.Event == promptEvent {
+			if r.Turn > j.Turn {
+				j.Turn = r.Turn
+				changed[j] = true
+			}
+			return
+		}
 		reply := jobs.CloudReply{Turn: r.Turn, Event: r.Event, Timestamp: r.Timestamp, Message: clip(r.Message)}
 		// Completion outlives the capped list.
 		if r.Event == "Stop" && r.Turn > j.RepliedTurn {

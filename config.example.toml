@@ -148,6 +148,14 @@ max_handoffs = 2          # per job; 0 disables
 codex_account_hop = false
 briefing_max_bytes = 8192 # 1024..65536; the original task is never cut
 
+# `sb cloud` limits (docs/cloud.md).
+[cloud]
+pool_size = 3      # sessions kept per repository and account (1..50)
+account_limit = 15 # unfinished jobs per account (1..200)
+# A job with no sign of life for this long is listed as quiet and stops counting
+# against account_limit. Its session still takes no new job. 1m..720h.
+quiet_after = "2h"
+
 # Optional `sb rex` settings; env vars (SB_REX_SERVER, SB_REX_STATE,
 # SB_REX_LOG_ROOT) override these. There is no default server.
 # [rex]

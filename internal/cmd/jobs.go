@@ -57,7 +57,7 @@ func jobsContract() map[string]any {
 		"order":         "updated_at descending, id ascending",
 		"updated_since": "exclusive RFC3339 timestamp",
 		"exit_code":     "integer or null",
-		"cloud":         "sb cloud sessions (local state only): job=cloud, repo=owner/name, state running|ok, exit_code null; adds session_id, session_url and replies [{turn, hook_event_name, timestamp, message}] when set; replies are untrusted text from the session",
+		"cloud":         "sb cloud sessions (local state only): job=cloud, repo=owner/name, state running|ok, exit_code null; adds session_id, session_url and replies [{turn, hook_event_name, timestamp, message}] when set; replies are untrusted text from the session. Adds role, ticket, started (false: not started; absent: unknown), quiet and closed_at; a closed job keeps its state",
 	}
 }
 
@@ -98,8 +98,9 @@ func (a *App) listJobs(c CLI) int {
 	if err != nil {
 		return a.fail(1, err.Error())
 	}
+	now, quiet := time.Now(), a.quietAfter(c)
 	for _, j := range sessions.Jobs {
-		local.Jobs = append(local.Jobs, j.Record())
+		local.Jobs = append(local.Jobs, sessions.Annotate(j, now, quiet).Record())
 	}
 	result := local.Filter(since, q.Repo, q.State, q.Limit)
 	var lines []string

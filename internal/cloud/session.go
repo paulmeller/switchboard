@@ -27,6 +27,10 @@ var trustInitialDelay = 500 * time.Millisecond
 var (
 	// ErrTrustRequired means claude asked to trust the folder without --trust.
 	ErrTrustRequired = errors.New("claude asks to trust this folder: review the repository, then pass --trust")
+	// ErrNotCreated means claude certainly created no session.
+	ErrNotCreated = errors.New("claude failed without creating a cloud session")
+	// ErrNotRun means claude was never started.
+	ErrNotRun = errors.New("cannot start claude")
 	// ErrTrustNotRoot means --trust was given below the repository root.
 	ErrTrustNotRoot = errors.New("claude asks to trust this folder: --trust is only honoured when --cwd is the repository root")
 )
@@ -50,7 +54,7 @@ type TrustPolicy struct {
 func Start(ctx context.Context, path string, args, env []string, dir string, trust TrustPolicy) (Session, error) {
 	master, slave, err := openPTY()
 	if err != nil {
-		return Session{}, errors.New("cannot open a pseudo-terminal")
+		return Session{}, fmt.Errorf("%w: cannot open a pseudo-terminal", ErrNotRun)
 	}
 	defer master.Close()
 	// Wide enough that session URLs are not wrapped.
@@ -63,7 +67,7 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 	err = cmd.Start()
 	slave.Close()
 	if err != nil {
-		return Session{}, errors.New("cannot start claude")
+		return Session{}, ErrNotRun
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
@@ -115,9 +119,23 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 	var grace, drain, settle <-chan time.Time
 	input := (<-chan []byte)(chunks)
 	// result is used once no more output is wanted.
+	var exitErr error
 	result := func() (Session, error) {
 		if s, _ := parseSession(Strip(raw), true); s.ID != "" {
 			return s, nil
+		}
+		// The terminal can close before the exit is seen.
+		if !finished {
+			select {
+			case exitErr = <-exited:
+				finished, exited = true, nil
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+		// A failing exit status, not a signal, with no report of a session.
+		var status *exec.ExitError
+		if errors.As(exitErr, &status) && status.ExitCode() > 0 && status.ExitCode() < 128 && !strings.Contains(Strip(raw), "Created cloud session:") {
+			return session, ErrNotCreated
 		}
 		return session, fmt.Errorf("claude exited without reporting a cloud session")
 	}
@@ -191,7 +209,7 @@ func Start(ctx context.Context, path string, args, env []string, dir string, tru
 			if err != nil {
 				return Session{}, err
 			}
-		case <-exited:
+		case exitErr = <-exited:
 			finished, exited = true, nil
 			settle = nil // nothing is left to answer
 			drain = time.After(500 * time.Millisecond)

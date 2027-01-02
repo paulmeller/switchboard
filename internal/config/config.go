@@ -126,6 +126,40 @@ type Cooldown struct {
 	OutOfCredits string `toml:"out_of_credits"`
 }
 
+// Cloud bounds `sb cloud`: how many sessions and unfinished jobs it allows.
+type Cloud struct {
+	// PoolSize is the most sessions kept per repository and account.
+	PoolSize int `toml:"pool_size"`
+	// AccountLimit is the most unfinished jobs per account.
+	AccountLimit int `toml:"account_limit"`
+	// QuietAfter is how long a job shows no sign of life before it is reported
+	// and stops counting against AccountLimit.
+	QuietAfter string `toml:"quiet_after"`
+}
+
+// DefaultCloud is used when [cloud] sets nothing.
+var DefaultCloud = Cloud{PoolSize: 3, AccountLimit: 15, QuietAfter: "2h"}
+
+// Quiet is QuietAfter as a duration, once validated.
+func (c Cloud) Quiet() time.Duration {
+	d, _ := time.ParseDuration(c.QuietAfter)
+	return d
+}
+
+// Validate checks the [cloud] settings.
+func (c Cloud) Validate() error {
+	if c.PoolSize < 1 || c.PoolSize > 50 {
+		return errors.New("cloud pool_size must be 1..50")
+	}
+	if c.AccountLimit < 1 || c.AccountLimit > 200 {
+		return errors.New("cloud account_limit must be 1..200")
+	}
+	if d, err := time.ParseDuration(c.QuietAfter); err != nil || d < time.Minute || d > 720*time.Hour {
+		return errors.New("cloud quiet_after must be a duration from 1m to 720h")
+	}
+	return nil
+}
+
 // Handoff configures continuing a limited headless job on another account.
 type Handoff struct {
 	Enabled     bool `toml:"enabled"`
@@ -146,6 +180,7 @@ const (
 
 type Config struct {
 	Webhook               Webhook             `toml:"webhook"`
+	Cloud                 Cloud               `toml:"cloud"`
 	Handoff               Handoff             `toml:"handoff"`
 	Cooldown              Cooldown            `toml:"cooldown"`
 	Rex                   Rex                 `toml:"rex"`
@@ -338,7 +373,7 @@ func (c Config) ParseAccount(s string) (provider.Account, error) {
 }
 
 func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config, error) {
-	c := Config{Webhook: Webhook{SecretEnv: "SB_WEBHOOK_SECRET", Timeout: "5s"}, Handoff: Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h", OutOfCredits: "6h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", StatusCacheTTL: "2m", AccountFloor: 0.5, DifficultyFloor: 0.5}
+	c := Config{Cloud: DefaultCloud, Webhook: Webhook{SecretEnv: "SB_WEBHOOK_SECRET", Timeout: "5s"}, Handoff: Handoff{Enabled: true, MaxHandoffs: 2, BriefingMaxBytes: 8192}, Cooldown: Cooldown{Auto: true, Default: "1h", OutOfCredits: "6h"}, Log: Log{Enabled: true, MaxBytes: 5242880}, Default: "codex", UsageExhaustedPct: 95, HarvestMinHeadroomPct: 10, HarvestWindowHours: 6, UsageCacheTTL: "60s", ClaudeUsageCacheTTL: "3m", StatusCacheTTL: "2m", AccountFloor: 0.5, DifficultyFloor: 0.5}
 	b, e := os.ReadFile(path)
 	if e == nil {
 		if toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c) != nil {
@@ -403,6 +438,9 @@ func Load(path, envDefault, flagDefault string, overrides ...Classifier) (Config
 		return c, e
 	}
 	if e = c.Webhook.Validate(); e != nil {
+		return c, e
+	}
+	if e = c.Cloud.Validate(); e != nil {
 		return c, e
 	}
 	if e = c.Rex.Validate(); e != nil {

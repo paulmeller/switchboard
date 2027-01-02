@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -68,7 +69,8 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	blob := func(name string) string { return sha(1000*len(f.files[name]) + slices.Index(names, name)) }
+	// As in git, a blob is named by its content.
+	blob := func(name string) string { return fmt.Sprintf("%x", sha1.Sum([]byte(name+"\x00"+f.files[name]))) }
 	switch {
 	case path == "hooks" && r.Method == "POST":
 		body, _ := io.ReadAll(r.Body)
@@ -182,7 +184,15 @@ if [ -f "$HOME/trust" ]; then
   printf 'Quick safety check\r\n❯ 1. Yes, I trust this folder\r\n  2. No, exit\r\n'
   read answer
 fi
-id=$(cat "$HOME/next" 2>/dev/null || echo session_01)
+[ -f "$HOME/exit1" ] && exit 1
+[ -f "$HOME/stuck" ] && exec sleep 5
+[ -f "$HOME/unreported" ] && exit 0
+if [ -f "$HOME/next" ]; then
+  id=$(cat "$HOME/next")
+else
+  echo . >> "$HOME/created"
+  id=session_0$(($(wc -l < "$HOME/created")))
+fi
 printf 'Created cloud session: Fix it\r\nView: https://claude.ai/code/%s\r\n' "$id"
 `
 
@@ -254,7 +264,7 @@ func (r *cloudRig) want(code int, args ...string) map[string]any {
 	return doc
 }
 
-func (r *cloudRig) job() cloud.Job {
+func (r *cloudRig) only() cloud.Job {
 	r.t.Helper()
 	s, err := cloud.Load(r.app.cloudPath())
 	if err != nil || len(s.Jobs) != 1 {
@@ -299,7 +309,7 @@ func TestCloudClaude(t *testing.T) {
 	if dry["account"] != "claude/work" || dry["repo"] != "O/R" || dry["cwd"] != sub || strings.Contains(r.out.String(), "private task") || !strings.HasPrefix(dry["job_token"].(string), "sbcloud-") {
 		t.Fatal(r.out.String())
 	}
-	if command := dry["command"].([]any); command[1] != "--name" || command[2] != "sb: O/R" || dry["session"] != "new" {
+	if command := dry["command"].([]any); command[1] != "--name" || command[2] != "sb: O/R 1" || dry["session"] != "new" {
 		t.Fatal(command)
 	}
 	if r.read(calls) != "" {
@@ -324,11 +334,11 @@ func TestCloudClaude(t *testing.T) {
 
 	r.app.In = strings.NewReader("do it")
 	got := r.want(0, "--json", "cloud", "claude", "personal", "--cwd", r.repo, "--trust", "--prompt-file", "-")
-	job := r.job()
+	job := r.only()
 	if got["session_id"] != "session_01" || got["session_url"] != "https://claude.ai/code/session_01" || got["state"] != "running" || job.Account != "claude/personal" || job.Title != "Fix it" || job.Turn != 1 || job.NextTurn != 2 || job.Repo != "o/r" {
 		t.Fatal(r.out.String())
 	}
-	want := "account=claude/personal\nleak=\n<--name>\n<sb: o/r>\n<--cloud>\n<do it\n\n[sb-cloud-job:" + job.Token + " turn:1]>\n"
+	want := "account=claude/personal\nleak=\n<--name>\n<sb: o/r 1>\n<--cloud>\n<do it\n\n[sb-cloud-job:" + job.Token + " turn:1]>\n"
 	if r.read(calls) != want || strings.TrimSpace(r.read(filepath.Join(r.home, "pwd"))) != r.repo {
 		t.Fatalf("argv %q", r.read(calls))
 	}
@@ -340,7 +350,7 @@ func TestCloudClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--trust", "--new-session", "--prompt=-v flag\nmore")
-	if got := r.read(calls); !strings.Contains(got, "<--name>\n<sb: o/r>\n<--cloud=-v flag\nmore\n\n[sb-cloud-job:") {
+	if got := r.read(calls); !strings.Contains(got, "<--name>\n<sb: o/r 1>\n<--cloud=-v flag\nmore\n\n[sb-cloud-job:") {
 		t.Fatalf("argv %q", got)
 	}
 }
@@ -348,7 +358,7 @@ func TestCloudClaude(t *testing.T) {
 func TestCloudSendAndWait(t *testing.T) {
 	r := newCloudRig(t)
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
-	job := r.job()
+	job := r.only()
 	calls := filepath.Join(r.home, "calls")
 	if err := os.Remove(calls); err != nil {
 		t.Fatal(err)
@@ -357,7 +367,7 @@ func TestCloudSendAndWait(t *testing.T) {
 	r.want(2, "cloud", "send", job.ID)
 	r.want(3, "--stop-at", "1", "cloud", "send", job.ID, "--prompt", "x")
 	dry := r.want(0, "--json", "--dry-run", "cloud", "send", job.Token, "--prompt", "private")
-	if dry["turn"] != 2.0 || r.job().NextTurn != 2 || r.read(calls) != "" || strings.Contains(r.out.String(), "private") {
+	if dry["turn"] != 2.0 || r.only().NextTurn != 2 || r.read(calls) != "" || strings.Contains(r.out.String(), "private") {
 		t.Fatal(r.out.String())
 	}
 
@@ -365,7 +375,7 @@ func TestCloudSendAndWait(t *testing.T) {
 	fail := filepath.Join(r.home, "fail")
 	r.write(fail, "")
 	r.want(1, "cloud", "send", job.ID, "--prompt", "two")
-	if strings.Contains(r.diag.String(), "private-failure") || r.job().Turn != 1 || r.job().NextTurn != 3 {
+	if strings.Contains(r.diag.String(), "private-failure") || r.only().Turn != 1 || r.only().NextTurn != 3 {
 		t.Fatal(r.diag.String())
 	}
 	if err := os.Remove(fail); err != nil {
@@ -393,7 +403,7 @@ func TestCloudSendAndWait(t *testing.T) {
 	clock := 0
 	r.app.cloudSleep = func(context.Context, time.Duration) bool { clock++; return clock < 3 }
 	r.want(1, "--json", "cloud", "send", job.ID, "--prompt", "four", "--wait")
-	if r.job().State != "running" || !strings.Contains(r.diag.String(), "no reply yet") {
+	if r.only().State != "running" || !strings.Contains(r.diag.String(), "no reply yet") {
 		t.Fatal(r.diag.String())
 	}
 }
@@ -405,7 +415,7 @@ func TestCloudPoll(t *testing.T) {
 		t.Fatal(r.out.String())
 	}
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
-	job := r.job()
+	job := r.only()
 	for _, args := range [][]string{
 		{"cloud", "poll", "--repo", "bad"},
 		{"cloud", "poll", "--job", "nope"},
@@ -428,7 +438,7 @@ func TestCloudPoll(t *testing.T) {
 	r.gh.set("replies/nested/x.jsonl", reply(job.Token, 1, "ignored"))
 	r.gh.set("replies/note.txt", "ignored")
 	doc := r.want(0, "--json", "cloud", "poll", "--job", job.Token)
-	got := r.job()
+	got := r.only()
 	if status(doc) != "updated" || got.State != "ok" || got.Summary != "turn 1 replied" || len(got.Replies) != 1 || got.Replies[0].Message != "answer" || got.HookSessionID != "hook-1" {
 		t.Fatal(r.out.String())
 	}
@@ -442,7 +452,7 @@ func TestCloudPoll(t *testing.T) {
 	// An unchanged file is not fetched again when the branch moves.
 	r.gh.set("replies/other.jsonl", reply("sbcloud-0000000000000000", 1, "not ours"))
 	r.want(0, "cloud", "poll")
-	if calls = r.gh.take(); len(calls) != 3 || len(r.job().Replies) != 1 {
+	if calls = r.gh.take(); len(calls) != 3 || len(r.only().Replies) != 1 {
 		t.Fatal(calls)
 	}
 
@@ -467,7 +477,7 @@ func TestCloudPoll(t *testing.T) {
 	}
 	r.want(0, "--json", "cloud", "poll", "--job", job.ID, "--watch", "--interval", "2s", "--max-backoff", "7s")
 	want := []time.Duration{4 * time.Second, 7 * time.Second, 7 * time.Second, 2 * time.Second, 4 * time.Second}
-	if !slices.Equal(waits, want) || r.job().State != "ok" {
+	if !slices.Equal(waits, want) || r.only().State != "ok" {
 		t.Fatal(waits, r.out.String())
 	}
 	waits = nil
@@ -483,7 +493,7 @@ func TestCloudPoll(t *testing.T) {
 func TestCloudPollCutShort(t *testing.T) {
 	r := newCloudRig(t)
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
-	job := r.job()
+	job := r.only()
 	r.gh.set("replies/hook-1.jsonl", reply(job.Token, 1, "answer"))
 	r.want(0, "cloud", "poll")
 	status := func(doc map[string]any) string {
@@ -572,12 +582,12 @@ func TestWatchRepliesCutShort(t *testing.T) {
 func TestCloudPollReportsSkipped(t *testing.T) {
 	r := newCloudRig(t)
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
-	job := r.job()
+	job := r.only()
 	r.gh.set("replies/big\x1b.jsonl", strings.Repeat("x", 5<<20+1))
 	r.gh.set("replies/hook-1.jsonl", reply(job.Token, 1, "answer"))
 	doc := r.want(0, "--json", "cloud", "poll")
 	skipped := doc["repos"].([]any)[0].(map[string]any)["skipped"].([]any)
-	if len(skipped) != 1 || skipped[0].(map[string]any)["size"] != float64(5<<20+1) || r.job().State != "ok" {
+	if len(skipped) != 1 || skipped[0].(map[string]any)["size"] != float64(5<<20+1) || r.only().State != "ok" {
 		t.Fatal(r.out.String())
 	}
 	// Still reported in plain output, safely, once the branch is unchanged.
@@ -590,7 +600,7 @@ func TestCloudPollReportsSkipped(t *testing.T) {
 func TestCloudJobsAndSchema(t *testing.T) {
 	r := newCloudRig(t)
 	r.want(0, "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "one")
-	job := r.job()
+	job := r.only()
 	r.gh.set("replies/hook-1.jsonl", reply(job.Token, 1, "answer"))
 	r.want(0, "cloud", "poll")
 	r.gh.take()

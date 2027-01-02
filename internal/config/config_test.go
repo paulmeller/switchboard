@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/provider"
 )
@@ -449,6 +450,30 @@ func TestWebhookConfig(t *testing.T) {
 		}
 		if _, err := Load(path, "", ""); (err == nil) != (i < 2) {
 			t.Errorf("case %d: %v", i, err)
+		}
+	}
+}
+
+func TestCloudSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	load := func(body string) (Config, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path, "", "")
+	}
+	c, err := load("")
+	if err != nil || c.Cloud != (Cloud{PoolSize: 3, AccountLimit: 15, QuietAfter: "2h"}) {
+		t.Fatal(c.Cloud, err)
+	}
+	c, err = load("[cloud]\naccount_limit=20\nquiet_after='45m'\n")
+	if err != nil || c.Cloud.PoolSize != 3 || c.Cloud.AccountLimit != 20 || c.Cloud.Quiet() != 45*time.Minute {
+		t.Fatal(c.Cloud, err)
+	}
+	for _, bad := range []string{"pool_size=0", "pool_size=51", "account_limit=0", "account_limit=201", "quiet_after='1s'", "quiet_after='x'", "other=1"} {
+		if _, err := load("[cloud]\n" + bad + "\n"); err == nil {
+			t.Error("accepted", bad)
 		}
 	}
 }
