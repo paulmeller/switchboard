@@ -626,7 +626,12 @@ account is eligible.
   account, in `sessions` in the state file, each with a slot, a role (that of its
   first job) and last use. A job goes, with the `send` command line, into a free
   session of its `--role` (default `build`), last used first; else a new one takes
-  the lowest empty slot if the pool (all roles) has room. Free means: no open job
+  the lowest empty slot if the pool (all roles) has room. With the pool full and
+  no session of the role (one being created counts as the role it is for), the
+  longest-unused free session of a role holding more than one slot is replaced,
+  as `--new-session` replaces: printed with its URL, kept if creation fails, and
+  shown by `--dry-run`. While such a role has a busy or starting session the
+  refusal is waitable; with one slot per other role it exits 4. Free means: no open job
   in it, and the latest `Stop` of its last job reported head on an origin branch
   and no uncommitted files, stashes, unpushed local branches or unsafe worktrees.
   A session with no report (older hook) is `unknown`, reused only with

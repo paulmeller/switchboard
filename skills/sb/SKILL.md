@@ -43,7 +43,8 @@ sb cloud setup --cwd /path/to/repo --pr
 # Start one (spends quota), send a follow-up, collect replies, list states.
 sb cloud claude --cwd /path/to/repo --prompt 'fix the flaky test' --json
 # Jobs reuse a pool of sessions per repo and account (3). One ticket and role
-# can have one unfinished job; reviews get their own role, never a build session.
+# can have one unfinished job; reviews get their own role, never a build session
+# (in a full pool with none, sb replaces a spare free session and says which).
 sb cloud claude --cwd /path/to/repo --prompt 'fix INB-92' --ticket INB-92 --wait-slot 30m
 sb cloud claude --cwd /path/to/repo --prompt 'review it' --ticket INB-92 --role review
 sb cloud session --json

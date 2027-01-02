@@ -305,7 +305,8 @@ func TestCloudRoles(t *testing.T) {
 		t.Fatal(argv)
 	}
 	r.answer(again, pushed)
-	// The pool counts all roles: with no free test session and no room, full.
+	// The pool counts all roles: with no free test session, no room and no free
+	// session to spare, full.
 	third, _ := r.start(0)
 	r.start(4, "--role", "test")
 	if got := r.diag.String(); !strings.Contains(got, "no test session") || !strings.Contains(got, "--new-session replaces") {
@@ -855,5 +856,161 @@ func TestCloudSendBesideClosedJob(t *testing.T) {
 	r.want(2, "cloud", "send", first.ID, "--prompt", "x")
 	if !strings.Contains(r.diag.String(), second.ID) || r.read(filepath.Join(r.home, "calls")) != calls {
 		t.Fatal(r.diag.String())
+	}
+}
+
+// threeBuilds fills the pool with build jobs, slot 1 first.
+func threeBuilds(r *cloudRig) (jobs [3]cloud.Job) {
+	r.t.Helper()
+	for i := range jobs {
+		jobs[i], _ = r.start(0)
+	}
+	return jobs
+}
+
+// A role with no session takes the longest unused free one of a role holding
+// several.
+func TestCloudRoleTakesSurplusSlot(t *testing.T) {
+	r := newCloudRig(t)
+	jobs := threeBuilds(r)
+	for _, j := range jobs {
+		r.answer(j, pushed)
+	}
+	// Slot 1 is used again, which leaves slot 2 the longest unused.
+	r.want(0, "cloud", "send", jobs[0].ID, "--prompt", "more")
+	r.answer(jobs[0], pushed)
+
+	state := r.read(r.app.cloudPath())
+	doc := r.want(0, "--json", "--dry-run", "cloud", "claude", "work", "--cwd", r.repo, "--prompt", "task", "--role", "review")
+	if doc["replaces"] != "session_02" || doc["slot"] != 2.0 || doc["session"] != "new" || r.read(r.app.cloudPath()) != state {
+		t.Fatal(r.out.String())
+	}
+	// A failed creation keeps the old session.
+	r.flag("exit1", true)
+	r.start(1, "--role", "review")
+	r.pool("1 build session_01 free", "2 build session_02 free", "3 build session_03 free")
+	r.flag("exit1", false)
+	review, argv := r.start(0, "--role", "review")
+	if strings.Contains(argv, "<-p>") || !strings.Contains(argv, "<sb: o/r 2>") || !strings.Contains(r.diag.String(), "replacing the pooled session in slot 2, https://claude.ai/code/session_02") {
+		t.Fatal(argv, r.diag.String())
+	}
+	r.pool("1 build session_01 free", "2 review "+review.SessionID+" busy", "3 build session_03 free")
+	// It has a session now: a second review takes no other.
+	if _, argv := r.start(4, "--role", "review"); argv != "" {
+		t.Fatal(argv)
+	}
+}
+
+// With every build busy a review waits for one to finish clean.
+func TestCloudRoleWaitsForSurplusSlot(t *testing.T) {
+	r := newCloudRig(t)
+	jobs := threeBuilds(r)
+	if _, argv := r.start(4, "--role", "review"); argv != "" {
+		t.Fatal(argv)
+	}
+	sleeps := 0
+	r.app.cloudSleep = func(context.Context, time.Duration) bool {
+		sleeps++
+		if sleeps == 2 {
+			r.gh.set("replies/a.jsonl", hookLine2(jobs[1], 1, "Stop", pushed))
+		}
+		return sleeps < 10
+	}
+	review, argv := r.start(0, "--role", "review", "--wait-slot", "30m")
+	if sleeps != 2 || !strings.Contains(argv, "<sb: o/r 2>") {
+		t.Fatal(sleeps, argv)
+	}
+	r.pool("1 build session_01 busy", "2 review "+review.SessionID+" busy", "3 build session_03 busy")
+}
+
+// A role's only session is never taken, however long unused.
+func TestCloudRoleKeepsOnlySession(t *testing.T) {
+	r := newCloudRig(t)
+	sleeps := 0
+	r.app.cloudSleep = func(context.Context, time.Duration) bool { sleeps++; return false }
+	test, _ := r.start(0, "--role", "test")
+	deploy, _ := r.start(0, "--role", "deploy")
+	build, _ := r.start(0)
+	// Busy or free, one slot each leaves nothing to wait for or to take.
+	for range 2 {
+		if _, argv := r.start(4, "--role", "review", "--wait-slot", "30m"); argv != "" || sleeps != 0 {
+			t.Fatal(argv, sleeps)
+		}
+		for _, want := range []string{"each other role holds one slot", "--new-session", "cloud.pool_size", "--reset --slot N"} {
+			if !strings.Contains(r.diag.String(), want) {
+				t.Fatal(r.diag.String())
+			}
+		}
+		for _, j := range []cloud.Job{test, deploy, build} {
+			if r.job(j.ID).State != "ok" {
+				r.answer(j, pushed)
+			}
+		}
+	}
+	// The older test session stays; one of the two builds goes.
+	r = newCloudRig(t)
+	test, _ = r.start(0, "--role", "test")
+	one, _ := r.start(0)
+	two, _ := r.start(0)
+	for _, j := range []cloud.Job{test, one, two} {
+		r.answer(j, pushed)
+	}
+	review, _ := r.start(0, "--role", "review")
+	r.pool("1 test session_01 free", "2 review "+review.SessionID+" busy", "3 build session_03 free")
+}
+
+// Unpushed and unknown sessions are never taken.
+func TestCloudRoleTakesOnlyFreeSessions(t *testing.T) {
+	r := newCloudRig(t)
+	jobs := threeBuilds(r)
+	r.answer(jobs[0], with("pushed", false))
+	r.answer(jobs[1], nil)
+	r.answer(jobs[2], pushed)
+	review, _ := r.start(0, "--role", "review")
+	r.pool("1 build session_01 unpushed", "2 build session_02 unknown", "3 review "+review.SessionID+" busy")
+
+	r = newCloudRig(t)
+	jobs = threeBuilds(r)
+	r.answer(jobs[0], with("pushed", false))
+	r.answer(jobs[1], nil)
+	r.answer(jobs[2], with("uncommitted", 1))
+	sleeps := 0
+	r.app.cloudSleep = func(context.Context, time.Duration) bool { sleeps++; return false }
+	if _, argv := r.start(4, "--role", "review", "--wait-slot", "30m"); argv != "" || sleeps != 0 {
+		t.Fatal(argv, sleeps)
+	}
+}
+
+// A role that has a session waits only for its own, not for a surplus one.
+func TestCloudRoleWithSessionDoesNotWaitForOthers(t *testing.T) {
+	r := newCloudRig(t)
+	review, _ := r.start(0, "--role", "review")
+	r.start(0)
+	r.start(0)
+	r.answer(review, with("pushed", false))
+	sleeps := 0
+	r.app.cloudSleep = func(context.Context, time.Duration) bool { sleeps++; return false }
+	r.start(4, "--role", "review", "--wait-slot", "30m")
+	if sleeps != 0 {
+		t.Fatal(sleeps)
+	}
+}
+
+func TestCloudReviewsAtOnceTakeOneSlot(t *testing.T) {
+	r := newCloudRig(t)
+	for _, j := range threeBuilds(r) {
+		r.answer(j, pushed)
+	}
+	codes := r.launchMany(2, "--role", "review")
+	if codes[0] != 1 || codes[4] != 1 {
+		t.Fatal(codes)
+	}
+	s := r.store()
+	roles := map[string]int{}
+	for _, v := range s.ListShared("", "", 0) {
+		roles[v.Role]++
+	}
+	if roles["build"] != 2 || roles["review"] != 1 {
+		t.Fatal(s.Sessions)
 	}
 }

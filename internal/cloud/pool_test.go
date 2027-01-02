@@ -216,3 +216,28 @@ func TestStoreCapKeepsUnfinished(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+// While a replacement is being created its slot already belongs to the new
+// role, so no other launch takes the last session of the old one.
+func TestStartingSessionCountsForItsNewRole(t *testing.T) {
+	now := time.Now()
+	s := &Store{}
+	for i, id := range []string{"a", "b"} {
+		s.Jobs = append(s.Jobs, Job{ID: id, Repo: "o/r", Account: "claude/work", Role: "build", SessionID: "session_" + id, Turn: 1, RepliedTurn: 1, Work: &Work{Pushed: true}})
+		s.Sessions = append(s.Sessions, SharedSession{Repo: "o/r", Account: "claude/work", Slot: i + 1, Role: "build", SessionID: "session_" + id})
+	}
+	lim := Limits{PoolSize: 2, AccountLimit: 15, Quiet: time.Hour}
+	reserve := func(id, role string) (Reservation, error) {
+		job := Job{ID: id, Repo: "o/r", Account: "claude/work", Role: role, NextTurn: 2}
+		return s.Reserve(&job, Request{}, lim, now)
+	}
+	if res, err := reserve("r1", "review"); err != nil || res.Replaces == nil {
+		t.Fatal(res, err)
+	}
+	var full *FullError
+	for _, role := range []string{"review", "test"} {
+		if _, err := reserve("next-"+role, role); !errors.As(err, &full) {
+			t.Fatal(role, err)
+		}
+	}
+}

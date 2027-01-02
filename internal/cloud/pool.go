@@ -131,6 +131,23 @@ const (
 	SessionUnknown = "unknown"
 )
 
+// role is v's, or that of the job creating a session in its slot.
+func (s *Store) role(v SharedSession) string {
+	if i := s.job(v.Pending); v.Pending != "" && i >= 0 {
+		return s.Jobs[i].Role
+	}
+	return v.Role
+}
+
+// roleSlots counts the slots of pool, indexes into Sessions, by role.
+func (s *Store) roleSlots(pool []int) map[string]int {
+	n := map[string]int{}
+	for _, i := range pool {
+		n[strings.ToLower(s.role(s.Sessions[i]))]++
+	}
+	return n
+}
+
 // SessionState says whether v can take a job, and returns the unfinished job
 // holding it, if any, else its last one.
 func (s *Store) SessionState(v SharedSession) (string, *Job) {
@@ -269,6 +286,23 @@ func (s *Store) Reserve(job *Job, req Request, lim Limits, now time.Time) (Reser
 			spare = append(spare, i)
 		}
 	}
+	// A role with no session takes a free one from a role holding several, so
+	// that filling the pool first does not starve it.
+	var surplus []int
+	if slots := s.roleSlots(pool); slots[strings.ToLower(job.Role)] == 0 {
+		for _, i := range pool {
+			if state, _ := s.SessionState(s.Sessions[i]); state == SessionFree && slots[strings.ToLower(s.role(s.Sessions[i]))] > 1 {
+				surplus = append(surplus, i)
+			}
+		}
+	}
+	// replace has a new session created in the place of the one at i.
+	replace := func(i int) {
+		old := s.Sessions[i]
+		out.Slot, out.Replaces = old.Slot, &old
+		s.Sessions[i].Pending = job.ID
+	}
+	unusedLongest := func(a, b int) int { return s.Sessions[a].LastUsed.Compare(s.Sessions[b].LastUsed) }
 	switch {
 	case !req.NewSession && len(free) > 0:
 		// The one used last: an idle session can be slow to start.
@@ -294,15 +328,14 @@ func (s *Store) Reserve(job *Job, req Request, lim Limits, now time.Time) (Reser
 			}
 			return r
 		}
-		i := slices.MinFunc(spare, func(a, b int) int {
+		replace(slices.MinFunc(spare, func(a, b int) int {
 			if d := rank(a) - rank(b); d != 0 {
 				return d
 			}
-			return s.Sessions[a].LastUsed.Compare(s.Sessions[b].LastUsed)
-		})
-		old := s.Sessions[i]
-		out.Slot, out.Replaces = old.Slot, &old
-		s.Sessions[i].Pending = job.ID
+			return unusedLongest(a, b)
+		}))
+	case len(surplus) > 0:
+		replace(slices.MinFunc(surplus, unusedLongest))
 	default:
 		return out, s.poolFull(job, pool, lim, req)
 	}
@@ -314,16 +347,24 @@ func (s *Store) Reserve(job *Job, req Request, lim Limits, now time.Time) (Reser
 func (s *Store) poolFull(job *Job, pool []int, lim Limits, req Request) error {
 	var held []string
 	waitable := false
+	slots := s.roleSlots(pool)
+	none := slots[strings.ToLower(job.Role)] == 0
+	oneEach := true
+	for _, n := range slots {
+		oneEach = oneEach && n == 1
+	}
 	for _, i := range pool {
 		v := s.Sessions[i]
 		state, j := s.SessionState(v)
-		sameRole := strings.EqualFold(v.Role, job.Role)
+		sameRole := strings.EqualFold(s.role(v), job.Role)
+		// Once free, one of a role holding several goes to a role with none.
+		yields := none && slots[strings.ToLower(s.role(v))] > 1
 		text := fmt.Sprintf("slot %d %s %s", v.Slot, v.Role, state)
 		switch state {
 		case SessionBusy, SessionStarting:
-			// A session of another role frees no slot for this one, except
-			// that --new-session may then replace it.
-			waitable = waitable || sameRole || req.NewSession
+			// Else a session of another role frees no slot for this one,
+			// except that --new-session may then replace it.
+			waitable = waitable || sameRole || yields || req.NewSession
 			if j != nil {
 				text += " (job " + j.ID + ")"
 			}
@@ -348,6 +389,9 @@ func (s *Store) poolFull(job *Job, pool []int, lim Limits, req Request) error {
 				advice = "; --new-session replaces a free one"
 			}
 		}
+	}
+	if none && oneEach && !req.NewSession {
+		advice = "; each other role holds one slot, which sb does not take by itself: pass --new-session to replace a free one, raise cloud.pool_size, or forget one with sb cloud session --reset --slot N"
 	}
 	return &FullError{reason + advice + "; sb cloud session lists them", waitable}
 }

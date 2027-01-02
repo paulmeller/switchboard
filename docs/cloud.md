@@ -74,8 +74,16 @@ new commits is reported as safe.
 **Roles.** `--role` (default `build`; for example `review` or `test`) keeps kinds
 of work apart: a session has the role of its first job and only takes jobs of that
 role, so a review never lands in the session that wrote the code. The pool size
-counts all roles together. So when other roles fill the pool, a role with no
-session gets none until you pass `--new-session` or forget one.
+counts all roles together.
+
+So that builds filling the pool cannot starve reviews, a job whose role has no
+session in a full pool takes the place of the longest-unused **free** session of a
+role that holds more than one slot. A new session is created there; sb prints the
+URL of the replaced one so that you can archive it, and keeps it if the creation
+fails. Busy, starting, unpushed and unknown sessions are never taken, nor is a
+role's only session. `--dry-run` shows `replaces`. While such a session is busy,
+`--wait-slot` waits for it. When every other role holds one slot, sb exits 4:
+pass `--new-session`, raise `pool_size` or forget a session.
 
 **A fresh session.** `--new-session` creates one within the same limits. With room
 in the pool it is simply added. With the pool full it takes the place of a session
