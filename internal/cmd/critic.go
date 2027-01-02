@@ -18,12 +18,12 @@ import (
 )
 
 type CriticCmd struct {
-	Lead        string `required:"" help:"Builder family or family/profile."`
-	Critic      string `required:"" help:"Reviewer family or family/profile."`
-	LeadModel   string `help:"Builder model override."`
-	CriticModel string `help:"Reviewer model override."`
-	PromptFile  string `required:"" help:"Task file or - for stdin."`
-	CWD         string `name:"cwd" default:"." help:"Existing directory shared by both tools."`
+	Lead        string `required:"" placeholder:"TOOL" help:"Tool that does the work, or tool/profile."`
+	Critic      string `required:"" placeholder:"TOOL" help:"Tool that reviews it, or tool/profile."`
+	LeadModel   string `placeholder:"MODEL" help:"Model for the lead."`
+	CriticModel string `placeholder:"MODEL" help:"Model for the critic."`
+	PromptFile  string `required:"" placeholder:"FILE" help:"Task file, or - for stdin."`
+	CWD         string `name:"cwd" default:"." placeholder:"DIR" help:"Existing directory shared by both tools (default: current)."`
 	MaxRounds   int    `default:"2" help:"Maximum review rounds (1 or 2)."`
 	Yes         bool   `help:"Pass approval or sandbox bypass flags to both tools."`
 }

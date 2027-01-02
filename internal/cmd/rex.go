@@ -25,33 +25,33 @@ import (
 type RexCmd struct {
 	Run struct {
 		WebhookFlags
-		Repo       string        `required:"" help:"Repo slug (lowercase, [a-z0-9-]); names the one Rex session."`
-		Job        string        `required:"" help:"Job name, the Rex window label ([a-z0-9._-]; home is reserved)."`
-		Cwd        string        `help:"Working directory for the window (default: current directory)."`
-		Stdin      string        `help:"Redirect this file into the command's stdin."`
-		Detach     bool          `help:"Return right after launch; sb rex reap settles it later."`
-		KeepFailed time.Duration `help:"Close failed windows older than this during the pre-run reap." default:"24h"`
+		Repo       string        `required:"" placeholder:"SLUG" help:"Repo name (lowercase, [a-z0-9-]); each repo has one Rex session."`
+		Job        string        `required:"" placeholder:"NAME" help:"Job name, used as the window label ([a-z0-9._-]; home is reserved)."`
+		Cwd        string        `placeholder:"DIR" help:"Working directory (default: current)."`
+		Stdin      string        `placeholder:"FILE" help:"Feed this file to the command's stdin."`
+		Detach     bool          `help:"Return right after launch; sb rex reap records the result later."`
+		KeepFailed time.Duration `help:"Before starting, close failed windows older than this." default:"24h"`
 		Cmd        []string      `arg:"" optional:"" passthrough:"" sep:"none" help:"Command after --: one argument is a shell snippet, several are quoted."`
-	} `cmd:"" help:"Run a command as a named window in the repo's Rex session; tee to the job log."`
+	} `cmd:"" help:"Run a command in its own window and log its output."`
 	Reap struct {
 		WebhookFlags
 		FailedTTL time.Duration `help:"Close failed windows older than this." default:"24h"`
-	} `cmd:"" help:"Settle running jobs, close ok windows and expired failed windows."`
+	} `cmd:"" help:"Clean up: record finished jobs and close their windows."`
 	Ls struct {
-		Repo string `help:"Only this repo slug."`
-	} `cmd:"" help:"List tracked repo sessions and jobs (read-only)."`
+		Repo string `placeholder:"SLUG" help:"Only this repo."`
+	} `cmd:"" help:"List tracked sessions and jobs; changes nothing."`
 	Close struct {
-		Repo  string `required:"" help:"Repo slug."`
-		Job   string `required:"" help:"Job name."`
+		Repo  string `required:"" placeholder:"SLUG" help:"Repo name."`
+		Job   string `required:"" placeholder:"NAME" help:"Job name."`
 		Force bool   `help:"Allow closing a running job."`
-	} `cmd:"" help:"Close one job window by recorded ID; never the session or home."`
+	} `cmd:"" help:"Close one job's window."`
 	Fold struct {
-		Repo         string `required:"" help:"Destination repo slug."`
-		From         string `required:"" help:"Old-style session label or full session ID."`
-		As           string `required:"" help:"Job name for the moved window (NAME-2, NAME-3 for more)."`
+		Repo         string `required:"" placeholder:"SLUG" help:"Repo whose session receives the windows."`
+		From         string `required:"" placeholder:"SESSION" help:"Label or full ID of the old session."`
+		As           string `required:"" placeholder:"NAME" help:"Job name for the moved window (NAME-2, NAME-3 for more)."`
 		AllowRunning bool   `help:"Move windows whose command is still running."`
-		KillSource   bool   `help:"Kill the source session once it has no windows."`
-	} `cmd:"" help:"Move windows of an old session into the repo session."`
+		KillSource   bool   `help:"Close the old session once it has no windows."`
+	} `cmd:"" help:"Move an old session's windows into the repo's session."`
 }
 
 type exitErr struct {
