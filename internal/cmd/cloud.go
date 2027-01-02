@@ -36,13 +36,13 @@ type CloudCmd struct {
 		CloudPrompt
 		Trust        bool          `help:"Answer Claude's folder-trust prompt with yes; only at the repository root."`
 		Role         *string       `help:"Kind of work, such as build (default), review or test. A session only takes jobs of one role."`
-		Ticket       *string       `help:"Ticket key, such as INB-92: refuse if an unfinished job of this repository has the same ticket and role."`
+		Ticket       *string       `help:"Ticket key, such as APP-92: refuse if an unfinished job of this repository has the same ticket and role."`
 		TakeOver     *string       `name:"take-over" placeholder:"REASON" help:"With --ticket: close the job holding it (its cloud session is not stopped) and record why."`
 		NewSession   bool          `name:"new-session" help:"Start a fresh cloud session, within the same limits; a full pool gives up an unused one."`
 		ReuseUnknown bool          `name:"reuse-unknown" help:"Also reuse a session that did not report whether its work is pushed (older reply hook)."`
 		WaitSlot     time.Duration `name:"wait-slot" help:"When the pool or account is full, wait this long for a slot (at most 24h)."`
 		CloudWait
-	} `cmd:"" help:"Start a cloud job in a pooled Claude Code cloud session. Example: sb cloud claude --prompt 'fix the tests' --ticket INB-92 --wait-slot 30m"`
+	} `cmd:"" help:"Start a cloud job in a pooled Claude Code cloud session. Example: sb cloud claude --prompt 'fix the tests' --ticket APP-92 --wait-slot 30m"`
 	Send struct {
 		ID string `arg:"" help:"sb job id, job token, or a Claude session id that only one job has."`
 		CloudPrompt

@@ -382,35 +382,35 @@ func TestCloudAccountLimit(t *testing.T) {
 
 func TestCloudTicket(t *testing.T) {
 	r := newCloudRig(t)
-	first, _ := r.start(0, "--ticket", "INB-92")
+	first, _ := r.start(0, "--ticket", "APP-92")
 	// Any account, any case: one build per ticket.
 	for _, args := range [][]string{{"work"}, {"personal"}} {
 		state := r.read(r.app.cloudPath())
-		r.want(5, "cloud", "claude", args[0], "--cwd", r.repo, "--prompt", "x", "--ticket", "inb-92")
+		r.want(5, "cloud", "claude", args[0], "--cwd", r.repo, "--prompt", "x", "--ticket", "app-92")
 		if got := r.diag.String(); !strings.Contains(got, first.ID) || !strings.Contains(got, first.SessionURL) || r.read(r.app.cloudPath()) != state {
 			t.Fatal(got)
 		}
 	}
-	if _, argv := r.start(5, "--ticket", "INB-92", "--wait-slot", "1h"); argv != "" {
+	if _, argv := r.start(5, "--ticket", "APP-92", "--wait-slot", "1h"); argv != "" {
 		t.Fatal(argv)
 	}
 	// A review and a test run of it can be open beside the build.
-	r.start(0, "--ticket", "INB-92", "--role", "review")
-	r.start(0, "--ticket", "INB-92", "--role", "test")
+	r.start(0, "--ticket", "APP-92", "--role", "review")
+	r.start(0, "--ticket", "APP-92", "--role", "test")
 	for _, args := range [][]string{
 		{"--ticket", ""},
 		{"--take-over", "x"},
-		{"--ticket", "INB-1", "--take-over", " "},
+		{"--ticket", "APP-1", "--take-over", " "},
 	} {
 		r.start(2, args...)
 	}
 	// A finished one does not block.
 	r.answer(first, pushed)
-	second, _ := r.start(0, "--ticket", "INB-92")
+	second, _ := r.start(0, "--ticket", "APP-92")
 
 	// --take-over closes the holder, and records why on both.
 	r.config("[cloud]\npool_size=5\n")
-	third, _ := r.start(0, "--ticket", "INB-92", "--take-over", "frozen since 15:00")
+	third, _ := r.start(0, "--ticket", "APP-92", "--take-over", "frozen since 15:00")
 	old := r.job(second.ID)
 	if old.ClosedAt == nil || old.TakenOverBy != third.ID || !strings.Contains(old.CloseReason, "frozen since 15:00") || !slices.Equal(third.TookOver, []string{second.ID}) || third.TakeOverReason != "frozen since 15:00" {
 		t.Fatalf("%+v %+v", old, third)
@@ -423,7 +423,7 @@ func TestCloudTicket(t *testing.T) {
 		t.Fatal(s.Sessions)
 	}
 	r.want(0, "cloud", "close", third.ID)
-	r.start(0, "--ticket", "INB-92")
+	r.start(0, "--ticket", "APP-92")
 }
 
 func TestCloudClose(t *testing.T) {
@@ -467,7 +467,7 @@ func TestCloudClose(t *testing.T) {
 // a limit.
 func TestCloudSendLimits(t *testing.T) {
 	r := newCloudRig(t)
-	first, _ := r.start(0, "--ticket", "INB-1")
+	first, _ := r.start(0, "--ticket", "APP-1")
 	r.want(0, "cloud", "send", first.ID, "--prompt", "more")
 	r.answer(first, pushed)
 	second, _ := r.start(0)
@@ -483,7 +483,7 @@ func TestCloudSendLimits(t *testing.T) {
 	r.want(4, "cloud", "send", first.ID, "--prompt", "x")
 	r.config("")
 	r.answer(other, pushed)
-	r.start(0, "--ticket", "INB-1", "--new-session")
+	r.start(0, "--ticket", "APP-1", "--new-session")
 	r.want(5, "cloud", "send", first.ID, "--prompt", "x")
 }
 
@@ -531,22 +531,22 @@ func TestCloudCreateOutcomes(t *testing.T) {
 		if mode == "stuck" {
 			r.app.cloudTimeout = time.Second
 		}
-		job, _ := r.start(1, "--ticket", "INB-2")
+		job, _ := r.start(1, "--ticket", "APP-2")
 		if job.ID == "" || job.Launch != "" || job.Turn != 0 || job.Summary != "delivery of turn 1 unconfirmed" || !strings.Contains(r.diag.String(), "sb cloud close "+job.ID) {
 			t.Fatal(mode, job, r.diag.String())
 		}
 		r.pool()
 		r.flag(mode, false)
-		if _, argv := r.start(5, "--ticket", "INB-2"); argv != "" {
+		if _, argv := r.start(5, "--ticket", "APP-2"); argv != "" {
 			t.Fatal(mode, argv)
 		}
 		r.want(2, "cloud", "send", job.ID, "--prompt", "x")
 		r.answer(job, pushed)
-		r.start(0, "--ticket", "INB-2")
+		r.start(0, "--ticket", "APP-2")
 	}
 	r := newCloudRig(t)
 	r.flag("exit1", true)
-	r.start(1, "--ticket", "INB-2")
+	r.start(1, "--ticket", "APP-2")
 	if s := r.store(); len(s.Jobs) != 0 || len(s.Sessions) != 0 {
 		t.Fatal(s.Jobs, s.Sessions)
 	}
@@ -627,7 +627,7 @@ func TestCloudSessionListAndReset(t *testing.T) {
 	if doc := r.want(0, "--json", "cloud", "session"); len(doc["sessions"].([]any)) != 0 {
 		t.Fatal(r.out.String())
 	}
-	job, _ := r.start(0, "--ticket", "INB-3")
+	job, _ := r.start(0, "--ticket", "APP-3")
 	r.want(0, "cloud", "claude", "personal", "--cwd", r.repo, "--prompt", "task")
 	if err := cloud.Update(r.app.cloudPath(), func(s *cloud.Store) error {
 		s.Sessions = append(s.Sessions, cloud.SharedSession{Repo: "o/other", Account: "claude/work", Slot: 1, Role: "build", SessionID: "session_09", LastUsed: time.Now().Add(-100 * time.Hour)})
@@ -643,12 +643,12 @@ func TestCloudSessionListAndReset(t *testing.T) {
 		t.Fatal(r.out.String())
 	}
 	one := r.want(0, "--json", "cloud", "session", "--repo", "o/r", "--account", "claude/work")["sessions"].([]any)[0].(map[string]any)
-	if one["slot"] != 1.0 || one["role"] != "build" || one["state"] != "busy" || one["ticket"] != "INB-3" || one["job_id"] != job.ID || one["session_url"] != "https://claude.ai/code/session_01" || one["idle"] != false || one["jobs_sent"] != 1.0 {
+	if one["slot"] != 1.0 || one["role"] != "build" || one["state"] != "busy" || one["ticket"] != "APP-3" || one["job_id"] != job.ID || one["session_url"] != "https://claude.ai/code/session_01" || one["idle"] != false || one["jobs_sent"] != 1.0 {
 		t.Fatal(one)
 	}
 	r.want(0, "cloud", "session")
 	got := r.out.String()
-	if !strings.Contains(got, "o/r\tclaude/work\tsession_01\thttps://claude.ai/code/session_01\tjobs 1\t") || !strings.Contains(got, "\tslot 1\tbuild\tbusy\tticket INB-3\n") ||
+	if !strings.Contains(got, "o/r\tclaude/work\tsession_01\thttps://claude.ai/code/session_01\tjobs 1\t") || !strings.Contains(got, "\tslot 1\tbuild\tbusy\tticket APP-3\n") ||
 		!strings.Contains(got, "work state unknown\tticket -\tidle\n") || !strings.Contains(got, "does not prove the work was pushed") {
 		t.Fatal(got)
 	}
@@ -807,7 +807,7 @@ func TestCloudLaunchesAtOnce(t *testing.T) {
 	}{
 		"pool":    {"", nil, 3, 4},
 		"account": {"[cloud]\npool_size=20\naccount_limit=4\n", nil, 4, 4},
-		"ticket":  {"[cloud]\npool_size=20\n", []string{"--ticket", "INB-9"}, 1, 5},
+		"ticket":  {"[cloud]\npool_size=20\n", []string{"--ticket", "APP-9"}, 1, 5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newCloudRig(t)

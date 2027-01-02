@@ -15,9 +15,9 @@ sb cloud setup --cwd ~/code/app --pr
 # 2. Start a job. Without a profile, the Claude account is balanced.
 sb cloud claude --cwd ~/code/app --prompt 'fix the flaky test' --wait
 sb cloud claude work --cwd ~/code/app --prompt-file task.md \
-  --ticket INB-92 --wait-slot 30m
+  --ticket APP-92 --wait-slot 30m
 sb cloud claude --cwd ~/code/app --prompt 'review PR 12' \
-  --ticket INB-92 --role review
+  --ticket APP-92 --role review
 
 # 3. Send another turn of that job, then collect replies.
 sb cloud send <id> --prompt 'also add a regression test' --wait
@@ -109,7 +109,7 @@ quiet_after = "2h"
 
 `--ticket KEY` is free text. One unfinished job per repository, ticket (ignoring
 case) and role may exist, across all accounts: a second one exits **5**, naming
-the job and session that hold it. So a build, a review and a test run of `INB-92`
+the job and session that hold it. So a build, a review and a test run of `APP-92`
 can be open together, but not two builds. Finished and closed jobs do not block.
 
 `--take-over 'frozen since 15:00'` closes the holder, starts the new job and
